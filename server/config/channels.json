@@ -1,7 +1,7 @@
 {
   "_doc": "공식 유튜브 채널 SSOT — 클립 게이트(highlightGate) · 스레드 대상 판정(thread-eligibility) · 티저 워치(teaser-watch) · 반응 조사(reaction-research)가 전부 이 파일 하나를 읽는다. 추가는 oEmbed author_name 실측값 그대로(KCulture `node scripts/lib/channels.mjs --resolve <@handle|UC…>` 가 레코드를 찍어 준다). name=게이트 키(정규화 완전 일치), aliases=종전 표기 호환, episodic=회차별 영상 게시 여부(hls 안전성), titleId=작품 전용 채널, watch=티저 워치 순회(depth 생략=기본).",
   "version": 1,
-  "updatedAt": "2026-10-28",
+  "updatedAt": "2026-12-05",
   "channels": [
     {
       "name": "SBS 스브스 Drama",
@@ -383,6 +383,28 @@
       ],
       "note": "연애박사(307106) 회차 하이라이트·선공개",
       "added": "legacy"
+    },
+    {
+      "name": "라이프타임",
+      "kind": "broadcaster",
+      "platform": "Lifetime",
+      "market": "KR",
+      "langs": [
+        "ko"
+      ],
+      "episodic": true,
+      "channelId": "UCNK0-1KNIwowKzZu6tSjqsw",
+      "watch": {},
+      "handle": "@lifetimekorea",
+      "verified": "2026-12-05",
+      "evidence": [
+        "107WBZ_iv_E",
+        "KE6-UHoM7u4",
+        "PJqCXOMZjVg",
+        "3QkFy_63x2A"
+      ],
+      "note": "Lifetime 코리아(라이프타임) — 밑도 끝도 없이, 너다(334517) 회차 예고. ⚠ 한국 밖에서는 @lifetimekorea 핸들이 미국 Lifetime(UCpYF_3dMxbTukeCG2GsgPbA)으로 지역 리디렉트되므로 channelId는 검색 결과의 channel_id로 실측(2026-12-05). 회차 영상 다수가 한국 전용(지역 제한) — 클라우드 yt-dlp 영상별 추출 불가, oEmbed는 정상",
+      "added": "2026-12-05"
     },
     {
       "name": "Genie TV 지니 TV",
