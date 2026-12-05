@@ -717,6 +717,11 @@ router.post('/api/cron/reengagement-push', requireCronAuth, async (req, res) => 
             require('../lib/kcultureFeatured').runFeaturedDaily(now, { dryRun })
                 .then((r) => { if (r && !r.skipped) console.log('[cron/reengagement] kc-featured:', JSON.stringify(r.featured?.map((f) => f.id))); })
                 .catch((e) => console.warn('[cron/reengagement] kc-featured fail:', e?.message));
+            // ④ Threads 자동 답글 기동(2026-12-05): KST 홀수 시에 GitHub Actions kdl-threads-reply를 workflow_dispatch.
+            //    GitHub schedule 미발화 대체. 토큰 없으면 skip (lib/threadsReplyTrigger.js).
+            require('../lib/threadsReplyTrigger').runThreadsReplyTrigger(now, { dryRun })
+                .then((r) => { if (r && !r.skipped) console.log('[cron/reengagement] threads-reply:', JSON.stringify(r)); else if (r?.skipped === 'no-token') console.warn('[cron/reengagement] threads-reply: 토큰 없음(THREADS_REPLY_GH_TOKEN/GH_DISPATCH_TOKEN)'); })
+                .catch((e) => console.warn('[cron/reengagement] threads-reply fail:', e?.message));
         }
         return res.json(summary);
     } catch (e) {
