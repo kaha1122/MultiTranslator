@@ -133,6 +133,28 @@ const httpError = (status, message) => Object.assign(new Error(message), { respo
     r = await request(server, 'POST', '/api/kaha/search', { token: TOKEN, body: { query: '' } });
     check('빈 검색어 → 400', r.status === 400);
 
+    console.log('장소');
+    const mapsText = (title, addr, rating) => `**Title:** ${title}\n\n**About:**\n\n* **Address:** ${addr}\n* **Rating:** ${rating}\n* **Phone:** +82 2-000-0000`;
+    responder = () => ({ data: { candidates: [{
+        content: { parts: [{ text: '발산순대 | 서울특별시 강서구 강서로 318-5 | 4.9 | 깔끔한 순대국\n햇빛촌순대국 | 서울 강서구 강서로54길 102 | 4.2 | 주차 편리\n지어낸집 | 어딘가 1 | 9.9 | 없음\n머리말입니다' }] },
+        groundingMetadata: { groundingChunks: [
+            { maps: { uri: 'https://maps.google.com/maps?cid=1', title: '발산순대 - Google Maps', text: mapsText('발산순대', '318-5 Gangseo-ro, Gangseo-gu, Seoul', '4.9 (58 reviews)') } },
+            { maps: { uri: 'https://maps.google.com/maps?cid=2', title: 'Haetbitchon Sundae-guk - Google Maps', text: mapsText('Haetbitchon', '102 Gangseo-ro 54-gil, Gangseo-gu, Seoul', '4.2 (1,440 reviews)') } },
+            { maps: { uri: 'javascript:alert(1)', title: 'x' } },
+        ] },
+    }] } });
+    r = await request(server, 'POST', '/api/kaha/places', { token: TOKEN, body: { query: '강서구 순대국집' } });
+    const pl = r.json?.places || [];
+    check('places 200 + 3곳(머리말 줄은 버림)', r.status === 200 && pl.length === 3, JSON.stringify(pl));
+    check('이름으로 근거 짝짓기 → 지도 주소·리뷰 수', pl[0]?.uri === 'https://maps.google.com/maps?cid=1' && pl[0]?.reviews === 58 && pl[0]?.verified === true);
+    check('영문 이름은 주소 숫자로 짝짓기', pl[1]?.uri === 'https://maps.google.com/maps?cid=2' && pl[1]?.reviews === 1440);
+    check('근거 없는 곳은 지도 검색 주소 + 평점 범위 밖은 버림', pl[2]?.verified === false && pl[2]?.uri.startsWith('https://www.google.com/maps/search/?api=1&query=') && pl[2]?.rating === null);
+    check('지도 도구 지정', !!calls[calls.length - 1].body.tools?.[0]?.googleMaps);
+    r = await request(server, 'POST', '/api/kaha/places', { token: TOKEN, body: { query: '' } });
+    check('빈 검색어 → 400', r.status === 400);
+    r = await request(server, 'POST', '/api/kaha/places', { body: { query: 'x' } });
+    check('토큰 없으면 401', r.status === 401);
+
     server.close();
     console.log(`\n${pass} passed, ${fail} failed`);
     process.exit(fail ? 1 : 0);

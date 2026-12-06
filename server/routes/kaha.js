@@ -5,6 +5,7 @@
 //   GET  /api/kaha/ping    — 접속 확인(설정 화면의 "연결 테스트")
 //   POST /api/kaha/chat    — Gemini generateContent 중계(함수 호출 포함). 대화 이력은 앱이 들고 온다.
 //   POST /api/kaha/search  — 구글 검색 연동(grounding) 1회 호출. 함수 호출과 한 요청에 섞지 않으려고 분리.
+//   POST /api/kaha/places  — 구글 지도 연동(Grounding with Google Maps) 1회 호출 → 장소 목록(이름·주소·평점·지도 주소).
 //
 // 인증: 헤더 x-kaha-token === Render env KAHA_TOKEN (timing-safe). env 미설정이면 503(fail-closed)
 //   — 토큰을 등록하기 전에는 누구도 이 경로로 Gemini 과금을 일으킬 수 없다.
@@ -175,5 +176,95 @@ router.post('/api/kaha/search', guard, async (req, res) => {
     res.json({ text, sources, model: r.modelUsed });
 });
 
+// ── 장소 찾기(구글 지도 연동) ────────────────────────────────────────────────
+// 모델에게는 "이름 | 주소 | 평점 | 한 줄 특징" 줄만 쓰게 하고, 지도 주소·평점·리뷰 수·전화는
+// 구글이 돌려준 근거(groundingChunks[].maps)에서 가져온다 — 모델이 지어낸 주소를 링크로 쓰지 않는다.
+const digitsOf = (s) => (String(s || '').match(/\d+/g) || []).join(' ');
+const normName = (s) => String(s || '').toLowerCase().replace(/ - google maps$/i, '').replace(/[\s·.,()\-]/g, '');
+
+function parseMapChunk(ch) {
+    const m = ch?.maps;
+    if (!m || typeof m.uri !== 'string' || !/^https:\/\/(maps\.google\.com|www\.google\.com\/maps|maps\.app\.goo\.gl)\//.test(m.uri)) return null;
+    const text = String(m.text || '');
+    const pick = (label) => {
+        const hit = new RegExp(`\\*\\*${label}:\\*\\*\\s*([^\\n]+)`).exec(text);
+        return hit ? hit[1].trim() : '';
+    };
+    const rating = /^([\d.]+)(?:\s*\(([\d,]+)\s*reviews?\))?/.exec(pick('Rating'));
+    return {
+        title: String(m.title || '').replace(/ - Google Maps$/i, '').trim().slice(0, 80),
+        uri: m.uri,
+        address: pick('Address').slice(0, 160),
+        rating: rating ? Number(rating[1]) : null,
+        reviews: rating && rating[2] ? Number(rating[2].replace(/,/g, '')) : null,
+        phone: pick('Phone').slice(0, 30),
+    };
+}
+
+function buildPlaces(text, chunks) {
+    const found = (chunks || []).map(parseMapChunk).filter(Boolean);
+    const used = new Set();
+    const places = [];
+    for (const raw of String(text || '').split('\n')) {
+        const cols = raw.split('|').map((c) => c.trim());
+        if (cols.length < 2 || !cols[0]) continue;
+        const [name, address = '', ratingText = '', note = ''] = cols;
+        const cleanName = name.replace(/^[-*\d.\s]+/, '').slice(0, 80);
+        if (!cleanName) continue;
+        // 근거와 짝짓기: 이름이 같거나 포함되면, 아니면 주소의 숫자(번지·길 번호)가 같으면.
+        const n = normName(cleanName);
+        const d = digitsOf(address);
+        let idx = found.findIndex((f, i) => !used.has(i) && n && (normName(f.title) === n || normName(f.title).includes(n) || n.includes(normName(f.title))));
+        if (idx < 0 && d) idx = found.findIndex((f, i) => !used.has(i) && digitsOf(f.address) && digitsOf(f.address).split(' ').sort().join(' ') === d.split(' ').sort().join(' '));
+        const g = idx >= 0 ? found[idx] : null;
+        if (idx >= 0) used.add(idx);
+        const rating = g?.rating ?? (Number.isFinite(parseFloat(ratingText)) ? parseFloat(ratingText) : null);
+        places.push({
+            name: cleanName,
+            address: address.slice(0, 160),
+            rating: rating != null && rating >= 0 && rating <= 5 ? rating : null,
+            reviews: g?.reviews ?? null,
+            phone: g?.phone || '',
+            note: note.slice(0, 160),
+            // 근거가 없으면 지도 검색 주소로 보낸다(모델이 쓴 주소 글자를 링크로 믿지 않는다).
+            uri: g?.uri || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${cleanName} ${address}`.trim())}`,
+            verified: !!g,
+        });
+        if (places.length >= 8) break;
+    }
+    return places;
+}
+
+router.post('/api/kaha/places', guard, async (req, res) => {
+    if (!process.env.GEMINI_API_KEY) return res.status(503).json({ error: 'gemini_key_missing' });
+    const query = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
+    if (!query || query.length > 200) return badRequest(res, 'bad_query');
+
+    const body = {
+        contents: [{ role: 'user', parts: [{ text: query }] }],
+        tools: [{ googleMaps: {} }],
+        systemInstruction: {
+            // 주의: 이 문구를 길게 고치면 근거(groundingChunks)가 통째로 빠져 온다(2026-12-07 실측 — 같은 질문에
+            // 이 문구는 근거 5개, "한국어로 쓴다·머리말 금지·없으면 쓰지 않는다"를 덧붙인 문구는 0개). 고친 뒤에는
+            // 실제 호출로 verified 수를 꼭 확인할 것. 형식이 어긋난 줄은 buildPlaces 가 버린다.
+            parts: [{ text: '구글 지도에서 찾은 장소만 추천한다. 장소마다 한 줄: 이름 | 주소 | 평점 | 한 줄 특징. 최대 6곳. 다른 말은 쓰지 않는다.' }],
+        },
+        generationConfig: { temperature: 0.2 },
+    };
+    const model = pickModel(req.body?.model);
+    const started = Date.now();
+    const r = await callWithFallback(model, body);
+    const ms = Date.now() - started;
+    if (r.error) {
+        console.error(`[Kaha] places fail model=${r.error.modelUsed} ms=${ms} | ${r.error.detail}`);
+        return res.status(502).json({ error: 'ai_failed', detail: r.error.detail });
+    }
+    const cand = r.data?.candidates?.[0];
+    const text = (cand?.content?.parts || []).map((p) => p.text || '').join('').trim();
+    const places = buildPlaces(text, cand?.groundingMetadata?.groundingChunks);
+    console.log(`[Kaha] places ok model=${r.modelUsed} places=${places.length} verified=${places.filter((p) => p.verified).length} ms=${ms}`);
+    res.json({ places, model: r.modelUsed });
+});
+
 module.exports = router;
-module.exports._test = { pickModel, callWithFallback };
+module.exports._test = { pickModel, callWithFallback, buildPlaces };
