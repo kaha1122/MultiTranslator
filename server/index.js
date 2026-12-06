@@ -49,6 +49,7 @@ app.use(require('./routes/restoreCredential')); // [신규] K-DramaAnyLang Zero-
 app.use(require('./routes/news')); // [신규] K-DramaAnyLang K-뉴스 (public read + requireCronAuth refresh)
 app.use(require('./routes/curation')); // [신규] K-DramaAnyLang Dari AI 큐레이터 게시 (x-curation-secret, fail-closed)
 app.use(require('./routes/cronLounge')); // [신규] K-DramaAnyLang Dari's Lounge 일일 발행 (requireCronAuth, 결정적 — Gemini 0)
+app.use(require('./routes/kaha')); // [신규] 카하(개인 AI 비서 앱, kaha1122/kaha) Gemini 중계 — x-kaha-token, env KAHA_TOKEN 미설정 시 503 (2026-12-06)
 
 // [신규] 서버 잠 깨우기용(Warm-up) 가벼운 API
 app.get('/ping', (req, res) => {
