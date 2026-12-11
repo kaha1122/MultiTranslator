@@ -6,7 +6,8 @@
 //   12/5~12/10은 2시간마다(KST 홀수 시). 같은 프로세스에서 같은 시각 중복 발화는 막는다.
 // - 토큰: THREADS_REPLY_GH_TOKEN(우선) 또는 GH_DISPATCH_TOKEN(fine-grained PAT, kdl-threads-reply Actions write 필요).
 //   둘 다 없으면 조용히 skip. 실패해도 재참여 크론에는 영향 없음(fire-and-forget).
-// - 정지: env THREADS_REPLY_TRIGGER=off
+// - 🛑 2026-12-11 전면 중지(답글 계정 _ru·_es 막힘): 기본 꺼짐. 다시 켜려면 env THREADS_REPLY_TRIGGER=on
+//   + GitHub 워크플로 enable(gh workflow enable threads-reply -R kaha1122/kdl-threads-reply) — 사용자 결정 후에만.
 const DISPATCH_URL = 'https://api.github.com/repos/kaha1122/kdl-threads-reply/actions/workflows/threads-reply.yml/dispatches';
 
 let lastFiredSlot = null;
@@ -19,7 +20,7 @@ function slotOf(now) {
 }
 
 async function runThreadsReplyTrigger(now = new Date(), { dryRun = false } = {}) {
-    if (process.env.THREADS_REPLY_TRIGGER === 'off') return { skipped: 'off' };
+    if (process.env.THREADS_REPLY_TRIGGER !== 'on') return { skipped: 'off' };
     const slot = slotOf(now);
     if (!slot) return { skipped: 'hour' };
     if (lastFiredSlot === slot) return { skipped: 'dup', slot };
