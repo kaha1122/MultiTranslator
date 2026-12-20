@@ -422,6 +422,9 @@ export function useConversation({ tier = 'trial' } = {}) {
                     difficulty: setupArgs.difficulty,
                     speechStyle: setupArgs.speechStyle,
                     avoidSituations: persistedSituations,
+                    // "답 먼저" 경로: 서버가 이 세션의 상대역 인물을 정해 scenarioMeta.persona 로 돌려준다.
+                    //   (옛 서버는 이 값을 무시한다)
+                    mode: 'split',
                 }),
             });
             if (!res.ok) {
@@ -675,6 +678,37 @@ export function useConversation({ tier = 'trial' } = {}) {
      * 3) user_free 의 fullText/text를 intentText로 교체, ai 메시지 append
      * 4) ai 메시지에 TTS fetch
      */
+    // "답 먼저" 경로: 상대역의 답은 이미 화면에 떴고, 말 고치기·코칭만 뒤늦게 받아 내 말풍선에 채운다.
+    //   실패해도 대화는 그대로 간다(내 말은 들린 그대로 남고 Learning Tip 단추만 꺼진 채로 있다).
+    const fetchCoaching = useCallback(async (token, userMsgId, rawSttText) => {
+        try {
+            const res = await authFetch(`${SERVER_URL}/api/converse-coach`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ token }),
+                timeoutMs: 40000,
+            });
+            if (!res.ok) return;
+            const c = await res.json();
+            if (!c?.ready) return;
+            setMessages(prev => prev.map(m => {
+                // 그사이 지워졌거나(다시 말하기) 손으로 고친 말풍선은 건드리지 않는다.
+                if (m.id !== userMsgId || m.sttRaw !== rawSttText) return m;
+                return {
+                    ...m,
+                    text: c.intentText || m.text,
+                    fullText: c.intentText || m.fullText,
+                    translation: c.intentTranslation || m.translation || '',
+                    intentWasCorrected: !!c.intentWasCorrected,
+                    learning_tip: c.userCoachingTip || '',
+                    learning_tip_narration: c.userCoachingNarration || '',
+                };
+            }));
+        } catch (e) {
+            console.warn('[useConversation] coaching fetch failed (대화는 계속):', e?.message || e);
+        }
+    }, []);
+
     const submitFreeUtterance = useCallback(async (rawSttText) => {
         if (!rawSttText || !rawSttText.trim()) return;
         if (sessionEnded) return;
@@ -756,6 +790,11 @@ export function useConversation({ tier = 'trial' } = {}) {
                     difficulty: setupNow.difficulty,
                     speechStyle: setupNow.speechStyle,
                     establishedFacts: priorFacts,
+                    // "답 먼저" 경로(옛 서버는 무시): 답만 먼저 받고 코칭은 coachToken 으로 따로 받는다.
+                    //   turnIndex = 이번이 몇 번째 자유 발화인지 → 서버가 마지막 턴에는 대화를 마무리하는 답을 만든다.
+                    mode: 'split',
+                    turnIndex: (freeTurnCountRef.current || 0) + 1,
+                    turnLimit: TURN_LIMITS[tierRef.current] || TURN_LIMITS.trial,
                 }),
             });
             if (!res.ok) {
@@ -763,6 +802,8 @@ export function useConversation({ tier = 'trial' } = {}) {
                 throw new Error(errBody.error || `Server ${res.status}`);
             }
             const data = await res.json();
+            // 코칭이 따로 오는 경우(새 서버): 기다리지 않고 받아 두었다가 내 말풍선에 채운다.
+            if (data.coachToken) fetchCoaching(data.coachToken, userMsgId, rawSttText);
 
             // 3) user_free 메시지 업데이트 + ai 메시지 데이터 채우기
             //    isLoading 은 의도적으로 유지 — TTS 도착(또는 실패) 시점까지 스피너 계속 노출.
@@ -844,7 +885,7 @@ export function useConversation({ tier = 'trial' } = {}) {
         } finally {
             setIsReplying(false);
         }
-    }, [fetchTTS, sessionEnded, resetIdleTimer, scheduleIncrementalTurnWrite]);
+    }, [fetchTTS, fetchCoaching, sessionEnded, resetIdleTimer, scheduleIncrementalTurnWrite]);
 
     /**
      * ChatBubble의 onPlaybackDone에서 호출 — 메시지를 played=true 로 마킹.
@@ -907,6 +948,9 @@ export function useConversation({ tier = 'trial' } = {}) {
         setMessages(trimmed);
         // 카운트 차감 — submitFreeUtterance가 +1 할 것이므로 재생성 시 카운트 보존
         setFreeTurnCount(prev => Math.max(0, prev - 1));
+        // 바로 아래에서 다시 보내는 요청이 턴 번호(turnIndex)를 ref 로 계산한다 — state 가 반영되기 전이라 ref 도 지금 맞춘다.
+        //   (안 맞추면 고쳐 보낸 턴이 한 칸 뒤로 계산돼, 마지막 턴이 아닌데 마무리 답이 나온다)
+        freeTurnCountRef.current = Math.max(0, (freeTurnCountRef.current || 0) - 1);
         // submit 다시 (rawSttText로 새 newText 사용; intent recovery에서 그대로 통과될 것)
         await submitFreeUtterance(newText);
     }, [submitFreeUtterance]);

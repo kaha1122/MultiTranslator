@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import PronunciationAssessment from './PronunciationAssessment';
 import { playAlertSound, playSuccessSound, playStarSound } from '../utils/soundEffects';
 import { useT, tTag } from '../utils/i18n';
+import { fetchWithTimeout } from '../utils/authFetch';
 import { db } from '../firebase/config';
 import { getLangName } from '../config/languages';
 import { doc, updateDoc } from 'firebase/firestore';
@@ -145,6 +146,7 @@ const TranslationCard = ({
         isAnalyzing,
         assessmentResult,
         coachTip,
+        coachLoading,
         errorMsg,
         saveMessage,
         micDenied,
@@ -215,10 +217,11 @@ Return only these 2 lines.`;
 
         const SERVER_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
         const idToken = await currentUser?.getIdToken();
-        const res = await fetch(`${SERVER_URL}/api/translate-memo`, {
+        const res = await fetchWithTimeout(`${SERVER_URL}/api/translate-memo`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', ...(idToken && { Authorization: `Bearer ${idToken}` }) },
-            body: JSON.stringify({ prompt, byokGeminiKey })
+            body: JSON.stringify({ prompt, byokGeminiKey }),
+            timeoutMs: 60000,
         });
         const data = await res.json();
         if (!res.ok) {
@@ -490,12 +493,14 @@ Return only these 2 lines.`;
             </div>
 
             {/* AI 코치 피드백 영역 */}
-            {coachTip && (
+            {(coachTip || coachLoading) && (
                 <div className="coach-feedback-area">
                     <div className="coach-header">
                         <span className="coach-label">AI PRO COACH</span>
                     </div>
-                    <p className="coach-tip-text">"{coachTip}"</p>
+                    {coachTip
+                        ? <p className="coach-tip-text">"{coachTip}"</p>
+                        : <p className="coach-tip-text" style={{ opacity: 0.5 }}>…</p>}
                 </div>
             )}
             </>)}

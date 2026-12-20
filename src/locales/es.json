@@ -153,7 +153,9 @@
     "errOmission": "Omitido",
     "errInsertion": "Insertado",
     "errMispronunciation": "Pronunciación incorrecta",
-    "tapHint": "Toca una palabra para ver el análisis detallado de fonemas"
+    "tapHint": "Toca una palabra para ver el análisis detallado de fonemas",
+    "recogNotice": "Este idioma aún no tiene evaluación por fonemas. La puntuación indica con qué precisión se reconoció tu frase.",
+    "recogHeard": "Se reconoció"
   },
   "library": {
     "empty": "La biblioteca está vacía.\n¡Desliza las tarjetas importantes para guardarlas!",

@@ -1006,11 +1006,13 @@ function CancelSubscriptionButton({ userId, t }) {
         if (!confirm(t('upgrade.cancelConfirm'))) return;
         setLoading(true);
         try {
-            await authFetch(`${SERVER_URL}/api/cancel-subscription`, {
+            const res = await authFetch(`${SERVER_URL}/api/cancel-subscription`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ userId }),
             });
+            // 서버가 실패(4xx/5xx)로 답하면 해지되지 않은 것이다 — fetch 는 그때도 예외를 던지지 않으므로 직접 확인한다.
+            if (!res.ok) throw new Error(`cancel failed: ${res.status}`);
         } catch (e) {
             alert(t('upgrade.cancelFailed'));
         } finally {

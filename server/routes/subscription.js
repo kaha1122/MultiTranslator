@@ -124,7 +124,10 @@ router.post('/api/toss-confirm-billing', requireAuth, async (req, res) => {
         const traceId = paymentRes.headers['x-tosspayments-trace-id'] || null;
 
         // 3단계: orders 컬렉션에 주문 정보 저장
+        //   [2026-12-19] 여기까지 왔으면 돈은 이미 받았다. 주문 기록 저장이 실패해도 아래 4단계(등급 반영)는
+        //   계속 진행한다 — 예전에는 이 저장이 실패하면 "결제는 됐는데 등급은 그대로"로 끝났다.
         if (adminDb) {
+            try {
             await adminDb.collection('orders').doc(orderId).set({
                 orderId,
                 paymentKey: paymentData.paymentKey || null,
@@ -147,6 +150,9 @@ router.post('/api/toss-confirm-billing', requireAuth, async (req, res) => {
                 cancelAmount: null,
                 createdAt: admin.firestore.FieldValue.serverTimestamp(),
             });
+            } catch (orderErr) {
+                console.error(`[Toss] 🚨 결제됨·주문 기록 실패 orderId=${orderId} paymentKey=${paymentData.paymentKey || '-'} uid=${customerKey}:`, orderErr.message);
+            }
         }
 
         // 4단계: Firestore 유저 업데이트 — tier/months는 PLAN_CONFIG 도출값만 사용
@@ -220,12 +226,26 @@ router.post('/api/cancel-subscription', requireAuth, async (req, res) => {
                 headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
                 auth: { username: process.env.VITE_PAYPAL_CLIENT_ID, password: process.env.PAYPAL_SECRET },
             });
-            await axios.post(
-                `${PAYPAL_API}/v1/billing/subscriptions/${userData.paypalSubscriptionId}/cancel`,
-                { reason: 'User requested cancellation' },
-                { headers: { Authorization: `Bearer ${tokenRes.data.access_token}`, 'Content-Type': 'application/json' } }
-            );
-            console.log(`[PayPal] subscription cancelled: ${userId} (${userData.paypalSubscriptionId})`);
+            const ppHeaders = { Authorization: `Bearer ${tokenRes.data.access_token}`, 'Content-Type': 'application/json' };
+            try {
+                await axios.post(
+                    `${PAYPAL_API}/v1/billing/subscriptions/${userData.paypalSubscriptionId}/cancel`,
+                    { reason: 'User requested cancellation' },
+                    { headers: ppHeaders }
+                );
+                console.log(`[PayPal] subscription cancelled: ${userId} (${userData.paypalSubscriptionId})`);
+            } catch (ppErr) {
+                // [2026-12-19] PayPal 에서는 해지됐는데 아래 Firestore 반영만 실패했던 경우, 다시 누르면
+                //   PayPal 이 "이미 해지된 구독"이라며 거절해 영영 실패로 보였다. 실제 상태를 확인해
+                //   이미 끝난 구독이면 성공으로 보고 Firestore 반영을 이어 간다.
+                let alreadyEnded = false;
+                try {
+                    const cur = await axios.get(`${PAYPAL_API}/v1/billing/subscriptions/${userData.paypalSubscriptionId}`, { headers: ppHeaders });
+                    alreadyEnded = ['CANCELLED', 'EXPIRED'].includes(cur.data?.status);
+                } catch (_) { /* 확인 실패 — 아래에서 원래 오류로 처리 */ }
+                if (!alreadyEnded) throw ppErr;
+                console.log(`[PayPal] subscription already ended at PayPal: ${userId} (${userData.paypalSubscriptionId})`);
+            }
         }
 
         // Firestore 업데이트 (Toss/PayPal 공통)
@@ -322,6 +342,51 @@ router.post('/api/check-subscription', requireAuth, async (req, res) => {
 });
 
 // ── Cron: 자동 갱신 ─────────────────────────────────────────────────────────
+// [2026-12-19 개편] 예전에는 "결제 요청 ~ 주문 기록 ~ 만기 연장"이 한 try 안에 있어서,
+//   ① 결제는 성공했는데 기록 단계에서 실패한 경우
+//   ② Toss 일시 장애·시간 초과·우리 쪽 키 설정 오류
+// 까지 모두 "카드 거절"로 취급해 빌링키를 폐기하고 무료로 내렸다(돈은 받고 등급은 내리는 사고가 가능).
+// 지금은 셋을 나눈다.
+//   · 카드 거절처럼 Toss 가 명시적으로 거절한 경우에만 빌링키 폐기 + 강등(기존 동작).
+//   · 그 밖의 오류는 구독을 건드리지 않고 다음 회차에 다시 시도한다(deferred).
+//   · 결제 성공 뒤 기록 실패는 구독을 건드리지 않고 크게 기록만 남긴다. 다음 회차가 이어 받는다.
+// 같은 기간을 두 번 청구하지 않도록 주문 번호를 "사용자 + 만기일"로 고정하고(다시 시도해도 같은 번호),
+// 청구 전에 우리 주문 기록과 Toss 조회로 "이 번호로 이미 결제됐는지"를 먼저 본다.
+const TOSS_API = 'https://api.tosspayments.com/v1';
+
+// 결제 거절이 아니라 "우리 쪽 문제 또는 일시 장애"로 보는 Toss 오류 코드
+const TOSS_NOT_A_DECLINE = new Set([
+    'UNAUTHORIZED_KEY', 'INVALID_API_KEY', 'INCORRECT_BASIC_AUTH_FORMAT', 'FORBIDDEN_REQUEST',
+    'FORBIDDEN_CONSECUTIVE_REQUEST', 'INVALID_REQUEST', 'BELOW_MINIMUM_AMOUNT',
+    'DUPLICATED_ORDER_ID', 'ALREADY_PROCESSED_PAYMENT',
+    'PROVIDER_ERROR', 'FAILED_INTERNAL_SYSTEM_PROCESSING', 'FAILED_PAYMENT_INTERNAL_SYSTEM_PROCESSING',
+    'FAILED_CARD_COMPANY_RESPONSE', 'FAILED_DB_PROCESSING', 'UNKNOWN_PAYMENT_ERROR', 'COMMON_ERROR',
+]);
+// Toss 가 오류 코드와 함께 4xx 로 명시적으로 거절했고, 위 목록(우리 쪽·일시 장애)이 아닐 때만 true.
+function isDefinitiveDecline(err) {
+    const status = err?.response?.status;
+    const code = err?.response?.data?.code;
+    if (!status || !code) return false;                       // 응답이 없거나(네트워크·시간 초과) Toss 오류 본문이 아님
+    if (status >= 500 || status === 401 || status === 429) return false;
+    if (TOSS_NOT_A_DECLINE.has(code)) return false;
+    return status >= 400;
+}
+// 이 주문 번호로 이미 결제된 것이 있는지 Toss 에 묻는다.
+//   { payment } = 있음 / {} = 없음(4xx 응답) / { unknown:true } = 알 수 없음(응답 없음·5xx) → 이번 회차는 청구하지 않는다
+async function findTossPaymentByOrderId(orderId) {
+    try {
+        const r = await axios.get(`${TOSS_API}/payments/orders/${encodeURIComponent(orderId)}`, {
+            headers: { Authorization: TOSS_AUTH_HEADER() }, timeout: 15000,
+        });
+        return { payment: r.data };
+    } catch (e) {
+        const status = e?.response?.status;
+        if (status && status >= 400 && status < 500) return {};
+        return { unknown: true, reason: status || e?.message };
+    }
+}
+const yyyymmdd = (d) => d.toISOString().slice(0, 10).replace(/-/g, '');
+
 router.post('/api/cron/renew-subscriptions', requireCronAuth, async (req, res) => {
     if (!adminDb) return res.status(500).json({ error: 'Firestore not initialized' });
 
@@ -342,13 +407,15 @@ router.post('/api/cron/renew-subscriptions', requireCronAuth, async (req, res) =
             .where('subscriptionExpiresAt', '<=', now)
             .get();
 
-        let renewed = 0, failed = 0;
+        let renewed = 0, failed = 0, deferred = 0, skipped = 0, needsAttention = 0;
         for (const doc of snapshot.docs) {
             const data = doc.data();
             const { tossBillingKey, tossCustomerKey, planId, subscriptionMonths, tierSource } = data;
-            // RevenueCat 구독은 Toss cron에서 갱신하지 않음
-            if (tierSource === 'revenuecat') {
-                console.log(`[Cron] SKIP ${doc.id} — RevenueCat subscription`);
+            // RevenueCat·PayPal 구독은 Toss cron 에서 갱신하지 않는다.
+            //   (PayPal 로 갈아탄 사용자에게 옛 Toss 빌링키가 남아 있어도 여기서 청구하면 이중 결제가 된다.)
+            if (tierSource === 'revenuecat' || tierSource === 'paypal') {
+                console.log(`[Cron] SKIP ${doc.id} — ${tierSource} subscription`);
+                skipped++;
                 continue;
             }
             if (!tossBillingKey || !planId) {
@@ -359,84 +426,155 @@ router.post('/api/cron/renew-subscriptions', requireCronAuth, async (req, res) =
             const amount = AMOUNTS[planId];
             if (!amount) { failed++; continue; }
 
+            const expiryRaw = data.subscriptionExpiresAt;
+            const currentExpiry = expiryRaw?.toDate ? expiryRaw.toDate() : new Date(expiryRaw);
+            if (Number.isNaN(currentExpiry.getTime())) { failed++; continue; }
+
             const months = subscriptionMonths || (planId.endsWith('_3') ? 3 : 1);
+            // 주문 번호 = 사용자 + 이번에 끝난 만기일. 같은 기간은 몇 번을 다시 돌아도 같은 번호다.
+            const orderId = `renew_${String(doc.id).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 48)}_${yyyymmdd(currentExpiry)}`;
+            const orderName = ORDER_NAMES[planId] || `PronunFit ${planId}`;
+            const orderRef = adminDb.collection('orders').doc(orderId);
+            const userRef = adminDb.collection('users').doc(doc.id);
+
             try {
-                const orderId = `renew_${Date.now()}_${doc.id.slice(0, 8)}`;
-                const orderName = ORDER_NAMES[planId] || `PronunFit ${planId}`;
-                const renewRes = await axios.post(
-                    `https://api.tosspayments.com/v1/billing/${tossBillingKey}`,
-                    {
-                        customerKey: tossCustomerKey || doc.id,
-                        amount,
-                        orderId,
-                        orderName,
-                    },
-                    { headers: { Authorization: TOSS_AUTH_HEADER() } }
-                );
-                const renewData = renewRes.data;
-                const renewTraceId = renewRes.headers['x-tosspayments-trace-id'] || null;
+                // ① 이 기간 결제가 이미 됐는지 — 우리 주문 기록 → Toss 조회 순
+                let payment = null;
+                let traceId = null;
+                let orderAlreadySaved = false;
+                const orderSnap = await orderRef.get();
+                if (orderSnap.exists) {
+                    const o = orderSnap.data() || {};
+                    if (o.userId === doc.id && o.status === 'DONE') {
+                        payment = { status: 'DONE', paymentKey: o.paymentKey || null };
+                        orderAlreadySaved = true;
+                        console.warn(`[Cron] RECOVER ${doc.id} — 주문 기록은 있는데 만기 연장이 안 돼 있었음 (${orderId})`);
+                    } else {
+                        console.warn(`[Cron] SKIP ${doc.id} — 이 기간 주문이 이미 있음 status=${o.status} (${orderId}), 다시 청구하지 않음`);
+                        skipped++;
+                        continue;
+                    }
+                }
+                if (!payment) {
+                    const look = await findTossPaymentByOrderId(orderId);
+                    if (look.unknown) {
+                        console.warn(`[Cron] DEFER ${doc.id} — Toss 조회 불가(${look.reason}), 이번 회차는 청구하지 않음`);
+                        deferred++;
+                        continue;
+                    }
+                    if (look.payment) {
+                        if (look.payment.status === 'DONE') {
+                            payment = look.payment;
+                            console.warn(`[Cron] RECOVER ${doc.id} — Toss 에 이미 결제된 건이 있음 (${orderId})`);
+                        } else {
+                            console.warn(`[Cron] SKIP ${doc.id} — Toss 에 같은 주문이 있음 status=${look.payment.status} (${orderId}), 다시 청구하지 않음`);
+                            skipped++;
+                            continue;
+                        }
+                    }
+                }
 
-                // orders 컬렉션에 갱신 주문 저장
-                await adminDb.collection('orders').doc(orderId).set({
-                    orderId,
-                    paymentKey: renewData.paymentKey || null,
-                    traceId: renewTraceId,
-                    userId: doc.id,
-                    planId,
-                    orderName,
-                    status: renewData.status || 'DONE',
-                    amount,
-                    currency: 'KRW',
-                    method: renewData.method || null,
-                    cardNumber: renewData.card?.number || null,
-                    cardType: renewData.card?.cardType || null,
-                    receiptUrl: renewData.receipt?.url || null,
-                    type: 'renewal',
-                    requestedAt: renewData.requestedAt || null,
-                    approvedAt: renewData.approvedAt || null,
-                    canceledAt: null,
-                    cancelReason: null,
-                    cancelAmount: null,
-                    createdAt: admin.firestore.FieldValue.serverTimestamp(),
-                });
+                // ② 청구
+                if (!payment) {
+                    try {
+                        const renewRes = await axios.post(
+                            `${TOSS_API}/billing/${tossBillingKey}`,
+                            {
+                                customerKey: tossCustomerKey || doc.id,
+                                amount,
+                                orderId,
+                                orderName,
+                            },
+                            { headers: { Authorization: TOSS_AUTH_HEADER(), 'Idempotency-Key': orderId }, timeout: 30000 }
+                        );
+                        payment = renewRes.data || {};
+                        traceId = renewRes.headers?.['x-tosspayments-trace-id'] || null;
+                    } catch (chargeErr) {
+                        const why = chargeErr.response?.data?.code || chargeErr.response?.data?.message || chargeErr.message;
+                        if (!isDefinitiveDecline(chargeErr)) {
+                            // 일시 장애·시간 초과·우리 쪽 설정 문제 — 구독을 건드리지 않고 다음 회차에 다시 시도
+                            console.warn(`[Cron] DEFER ${doc.id} — 청구 실패(거절 아님): ${why}`);
+                            deferred++;
+                            continue;
+                        }
+                        // 카드 거절 등 Toss 의 명시적 거절 — 기존 동작: 빌링키 폐기 + 무료로 전환
+                        console.error(`[Cron] charge declined for ${doc.id}: ${why}`);
+                        try {
+                            await axios.post(
+                                `${TOSS_API}/billing/authorizations/revoke`,
+                                { billingKey: tossBillingKey },
+                                { headers: { Authorization: TOSS_AUTH_HEADER() }, timeout: 15000 }
+                            );
+                        } catch (_) { /* noop */ }
+                        try {
+                            await userRef.update({
+                                tier: 'trial',
+                                autoRenew: false,
+                                planId: null,
+                                subscriptionMonths: null,
+                                tossBillingKey: null,
+                                tossCustomerKey: null,
+                                subscriptionExpiresAt: null,
+                                tierUpdatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                            });
+                        } catch (downErr) {
+                            console.error(`[Cron] downgrade write failed for ${doc.id}:`, downErr.message);
+                        }
+                        failed++;
+                        continue;
+                    }
+                }
 
-                const currentExpiry = data.subscriptionExpiresAt.toDate
-                    ? data.subscriptionExpiresAt.toDate() : new Date(data.subscriptionExpiresAt);
-                const newExpiry = new Date(currentExpiry);
-                newExpiry.setMonth(newExpiry.getMonth() + months);
-
-                await adminDb.collection('users').doc(doc.id).update({
-                    subscriptionExpiresAt: admin.firestore.Timestamp.fromDate(newExpiry),
-                    tossOrderId: orderId,
-                    lastRenewedAt: admin.firestore.FieldValue.serverTimestamp(),
-                });
-                console.log(`[Cron] renewed: ${doc.id} → ${planId} (expires ${newExpiry.toISOString().slice(0,10)})`);
-                renewed++;
-            } catch (chargeErr) {
-                console.error(`[Cron] charge failed for ${doc.id}:`, chargeErr.response?.data?.message || chargeErr.message);
+                // ③ 기록 — 여기서 실패해도 구독을 건드리지 않는다(돈은 이미 받았다). 다음 회차가 ①에서 이어 받는다.
                 try {
-                    await axios.post(
-                        `https://api.tosspayments.com/v1/billing/authorizations/revoke`,
-                        { billingKey: tossBillingKey },
-                        { headers: { Authorization: TOSS_AUTH_HEADER() } }
-                    );
-                } catch (_) {}
-                await adminDb.collection('users').doc(doc.id).update({
-                    tier: 'trial',
-                    autoRenew: false,
-                    planId: null,
-                    subscriptionMonths: null,
-                    tossBillingKey: null,
-                    tossCustomerKey: null,
-                    subscriptionExpiresAt: null,
-                    tierUpdatedAt: admin.firestore.FieldValue.serverTimestamp(),
-                });
-                failed++;
+                    if (!orderAlreadySaved) {
+                        await orderRef.set({
+                            orderId,
+                            paymentKey: payment.paymentKey || null,
+                            traceId,
+                            userId: doc.id,
+                            planId,
+                            orderName,
+                            status: payment.status || 'DONE',
+                            amount,
+                            currency: 'KRW',
+                            method: payment.method || null,
+                            cardNumber: payment.card?.number || null,
+                            cardType: payment.card?.cardType || null,
+                            receiptUrl: payment.receipt?.url || null,
+                            type: 'renewal',
+                            requestedAt: payment.requestedAt || null,
+                            approvedAt: payment.approvedAt || null,
+                            canceledAt: null,
+                            cancelReason: null,
+                            cancelAmount: null,
+                            createdAt: admin.firestore.FieldValue.serverTimestamp(),
+                        });
+                    }
+
+                    const newExpiry = new Date(currentExpiry);
+                    newExpiry.setMonth(newExpiry.getMonth() + months);
+
+                    await userRef.update({
+                        subscriptionExpiresAt: admin.firestore.Timestamp.fromDate(newExpiry),
+                        tossOrderId: orderId,
+                        lastRenewedAt: admin.firestore.FieldValue.serverTimestamp(),
+                    });
+                    console.log(`[Cron] renewed: ${doc.id} → ${planId} (expires ${newExpiry.toISOString().slice(0,10)})`);
+                    renewed++;
+                } catch (bookErr) {
+                    console.error(`[Cron] 🚨 결제됨·기록 실패 ${doc.id} orderId=${orderId} paymentKey=${payment.paymentKey || '-'}: ${bookErr.message} — 구독은 그대로 둠, 다음 회차에 이어 받음`);
+                    needsAttention++;
+                }
+            } catch (userErr) {
+                // 한 사용자의 예기치 못한 오류가 나머지 사용자의 갱신을 막지 않게 한다
+                console.error(`[Cron] unexpected error for ${doc.id}:`, userErr.message);
+                deferred++;
             }
         }
 
-        console.log(`[Cron] renew-subscriptions done: ${renewed} renewed, ${failed} failed`);
-        res.json({ success: true, renewed, failed, total: snapshot.size });
+        console.log(`[Cron] renew-subscriptions done: ${renewed} renewed, ${failed} failed, ${deferred} deferred, ${skipped} skipped, ${needsAttention} needsAttention`);
+        res.json({ success: true, renewed, failed, deferred, skipped, needsAttention, total: snapshot.size });
     } catch (err) {
         console.error('[Cron] renew-subscriptions error:', err.message);
         res.status(500).json({ error: err.message });

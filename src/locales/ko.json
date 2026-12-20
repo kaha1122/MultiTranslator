@@ -153,7 +153,9 @@
     "errOmission": "생략됨",
     "errInsertion": "추가됨",
     "errMispronunciation": "오발음",
-    "tapHint": "단어를 탭하면 음소별 상세 분석이 나와요"
+    "tapHint": "단어를 탭하면 음소별 상세 분석이 나와요",
+    "recogNotice": "이 언어는 음소 단위 채점이 아직 없어요. 말한 문장이 얼마나 정확히 인식됐는지로 점수를 냈어요.",
+    "recogHeard": "인식된 문장"
   },
   "library": {
     "empty": "보관함이 비어있습니다.\n중요한 카드를 스와이프해서 저장해보세요!",

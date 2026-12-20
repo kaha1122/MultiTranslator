@@ -43,6 +43,11 @@ echo ""
 # 3. Capacitor sync
 echo "🔄 Capacitor sync..."
 npx cap sync android
+# Android 사본의 Capgo autoUpdate 는 false 여야 한다(true 면 앱이 뒤로 갈 때 ANR).
+#   cap sync 가 package.json 의 capacitor:copy:after 훅으로 고치지만, 훅이 조용히 빠졌을 때를 대비해
+#   여기서 한 번 더 고치고 확인한다. 확인이 실패하면 set -e 로 빌드가 멈춘다.
+node scripts/cap-android-updater-config.mjs
+node scripts/cap-android-updater-config.mjs --check
 echo ""
 
 # 4. AAB 빌드

@@ -72,7 +72,7 @@ export function ScenePracticeCard({ generated, langCode, sourceLang, onTrialLimi
         ? generated.pronunciation
         : generated.sentence) || ''; // generated.sentence 누락 시 undefined→"undefined" 전달 차단(2026-06-21)
     const {
-        isRecording, isAnalyzing, assessmentResult, coachTip,
+        isRecording, isAnalyzing, assessmentResult, coachTip, coachLoading,
         startRecording, stopRecording, errorMsg, micDenied, openAppSettings,
     } = useAudioRecorder(referenceText, langCode, sourceLang, onTrialLimitReached, onPronSuccess);
 
@@ -156,10 +156,10 @@ export function ScenePracticeCard({ generated, langCode, sourceLang, onTrialLimi
                 )}
 
                 {/* AI 코치 팁 */}
-                {coachTip && (
+                {(coachTip || coachLoading) && (
                     <div className="scene-coach-tip">
                         <span>🤖</span>
-                        <p>{coachTip}</p>
+                        <p style={coachTip ? undefined : { opacity: 0.5 }}>{coachTip || '…'}</p>
                     </div>
                 )}
 

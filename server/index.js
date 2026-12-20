@@ -8,6 +8,11 @@ require('dotenv').config();
 // Firebase Admin 초기화 (다른 모듈보다 먼저 로드)
 require('./config/firebase');
 
+// async 핸들러 예외 안전망 — 핸들러가 던진 예외로 프로세스가 죽지 않게 한다(utils/asyncGuard.js).
+const { installAsyncGuard, jsonErrorHandler, installProcessGuards } = require('./utils/asyncGuard');
+installAsyncGuard();
+installProcessGuards();
+
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: '10mb' }));
@@ -121,6 +126,10 @@ app.get('/api/detect-country', async (req, res) => {
         res.json({ country: '', city: '', region: '' });
     }
 });
+
+// 에러 미들웨어 — 반드시 모든 라우트 **뒤**에 둔다. 핸들러 예외·잘못된 JSON 본문·업로드 오류를
+// HTML 스택 화면이 아닌 JSON 으로 응답한다.
+app.use(jsonErrorHandler);
 
 const PORT = process.env.PORT || 5000;
 app.listen(PORT, () => {

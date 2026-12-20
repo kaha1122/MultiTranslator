@@ -3,6 +3,7 @@ const crypto = require('crypto');
 const axios = require('axios');
 const { admin, adminDb } = require('../config/firebase');
 const { requireAuth } = require('../middleware/auth');
+const { rateLimit } = require('../middleware/rateLimit');
 const { sendSubscriptionPush } = require('../utils/sendPush');
 const { grantBonusPoints } = require('../utils/bonusPoints');
 const { handleTossPointsWebhook } = require('./pointsWeb');
@@ -26,6 +27,9 @@ const TOSS_AUTH_HEADER = () => 'Basic ' + Buffer.from(`${TOSS_SECRET_KEY}:`).toS
 
 // RevenueCat Webhook Authorization 헤더 검증
 const REVENUECAT_WEBHOOK_AUTH = process.env.REVENUECAT_WEBHOOK_AUTH;
+// RevenueCat 조회(REST) — 포인트 구매 확정 때 "이 uid 가 정말 샀는지" 확인용. subscription.js 와 같은 키.
+const REVENUECAT_SECRET_KEY = process.env.REVENUECAT_SECRET_KEY;
+const REVENUECAT_API = 'https://api.revenuecat.com/v1';
 
 const verifyWebhook = (req, res, next) => {
     if (!REVENUECAT_WEBHOOK_AUTH) {
@@ -398,7 +402,7 @@ router.post('/api/toss-webhook', verifyTossWebhook, async (req, res) => {
                     tossBillingKey: null,
                     tierUpdatedAt: admin.firestore.FieldValue.serverTimestamp(),
                 });
-                console.log(`[TossWebhook] ${customerKey} → billingKey deleted, autoRenew off`);
+                console.log(`[TossWebhook] ${userRef.id} → billingKey deleted, autoRenew off`);
                 break;
             }
 
@@ -427,6 +431,10 @@ const PAYPAL_WEBHOOK_ID = process.env.PAYPAL_WEBHOOK_ID;
 const PAYPAL_API = process.env.PAYPAL_MODE === 'live'
     ? 'https://api-m.paypal.com'
     : 'https://api-m.sandbox.paypal.com';
+
+// 활성화 확인 때 APPROVED → ACTIVE 반영을 기다리는 횟수·간격
+const PAYPAL_ACTIVATE_TRIES = Number(process.env.PAYPAL_ACTIVATE_TRIES || 3);
+const PAYPAL_ACTIVATE_WAIT_MS = Number(process.env.PAYPAL_ACTIVATE_WAIT_MS || 1500);
 
 // PayPal Plan ID → 내부 planId 매핑
 const PAYPAL_PLAN_MAP = {
@@ -627,21 +635,42 @@ router.post('/api/paypal-activate', requireAuth, async (req, res) => {
     if (!subscriptionId || !planId) {
         return res.status(400).json({ error: 'subscriptionId, planId required' });
     }
+    if (typeof subscriptionId !== 'string' || !/^[A-Za-z0-9-]{4,64}$/.test(subscriptionId)) {
+        return res.status(400).json({ error: 'invalid subscriptionId' });
+    }
     if (!adminDb) return res.status(500).json({ error: 'Firestore not initialized' });
 
     try {
         const token = await getPayPalAccessToken();
-        const subRes = await axios.get(`${PAYPAL_API}/v1/billing/subscriptions/${subscriptionId}`, {
+        const subRes = await axios.get(`${PAYPAL_API}/v1/billing/subscriptions/${encodeURIComponent(subscriptionId)}`, {
             headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
         });
-        const sub = subRes.data;
+        let sub = subRes.data;
 
-        if (sub.status !== 'ACTIVE' && sub.status !== 'APPROVED') {
+        // [2026-12-19] 등급은 ACTIVE(실제로 시작된 구독)일 때만 준다.
+        //   APPROVED 는 "구매자가 승인만 했고 아직 시작·결제 전" 상태다. 구독 생성은 브라우저에서 일어나므로,
+        //   승인만 하고 시작은 안 되는 구독을 만들어 이 주소를 부르면 결제 없이 등급을 받을 수 있었다.
+        //   정상 흐름은 승인 직후 바로 ACTIVE 가 되지만, 반영이 조금 늦을 수 있어 잠깐 다시 확인한다.
+        //   끝내 ACTIVE 가 아니면 여기서는 올리지 않는다 — 나중에 시작되면 PayPal 웹훅(ACTIVATED)이 올린다.
+        for (let i = 0; sub.status === 'APPROVED' && i < PAYPAL_ACTIVATE_TRIES; i++) {
+            await new Promise((resolve) => setTimeout(resolve, PAYPAL_ACTIVATE_WAIT_MS));
+            const again = await axios.get(`${PAYPAL_API}/v1/billing/subscriptions/${encodeURIComponent(subscriptionId)}`, {
+                headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+            });
+            sub = again.data;
+        }
+        if (sub.status === 'APPROVED') {
+            console.warn(`[PayPal] still APPROVED (not started) sub=${subscriptionId} caller=${userId} — 등급 보류`);
+            return res.status(409).json({ error: 'subscription_pending' });
+        }
+        if (sub.status !== 'ACTIVE') {
             return res.status(400).json({ error: `Subscription not active: ${sub.status}` });
         }
-        // 구독 생성 시 custom_id=구매자 uid (UpgradeModal) — 본인 구독만 활성화 가능
-        if (sub.custom_id && sub.custom_id !== userId) {
-            console.warn(`[PayPal] custom_id mismatch: sub=${sub.custom_id} caller=${userId}`);
+        // 구독 생성 시 custom_id=구매자 uid (UpgradeModal 이 항상 넣는다) — 본인 구독만 활성화 가능.
+        //   [2026-12-19] custom_id 가 비어 있는 구독도 거절한다(예전엔 비어 있으면 검사를 건너뛰어,
+        //   남의 구독 번호나 custom_id 없이 만든 구독으로 등급을 받을 수 있었다).
+        if (sub.custom_id !== userId) {
+            console.warn(`[PayPal] custom_id mismatch: sub=${sub.custom_id || '(none)'} caller=${userId}`);
             return res.status(403).json({ error: 'Subscription does not belong to this user' });
         }
 
@@ -682,21 +711,117 @@ router.post('/api/paypal-activate', requireAuth, async (req, res) => {
 //   (requireAuth → req.uid) 로 확정한다. dedup + increment + 이력을 단일 트랜잭션으로 원자화 —
 //   "멱등토큰만 소진되고 적립 실패" 창을 제거(과거 NOT_FOUND 유실 패턴 차단).
 //   멱등키: pointPurchases/{transactionId}. 클라 구매 성공 직후 + 다음 실행 재시도 큐에서 호출.
-router.post('/api/confirm-point-purchase', requireAuth, async (req, res) => {
+//
+//   [2026-12-19 결제 확인 추가] 예전에는 거래 번호 자리에 아무 문자열이나 보내도 지급했다
+//   (번호만 바꿔 반복 호출하면 무한 적립). 이제 아래 둘 중 하나로 "실제 결제"가 확인된 번호만 지급한다.
+//     ① RevenueCat 웹훅이 남긴 기록 — pointPurchases/{번호}.status == 'webhook_seen'
+//     ② RevenueCat 조회 — 이 uid 의 구매 목록(non_subscriptions)에 그 번호가 있음 (보조 수단)
+//        ※ 공식 문서 예시에는 단건 구매 항목에 스토어 거래 번호(store_transaction_id)가 보이지 않는다.
+//          응답에 그 필드가 없으면 ②는 그냥 맞지 않고(지급 안 함), ①과 아래 "기다렸다 다시 보기"가 맡는다.
+//   ①이 주 경로다: 6/18~12/19 실제 구매 4건(아이폰) 모두 웹훅 기록이 먼저 생기고 앱 확정이 같은 번호로 왔다.
+//   안드로이드도 앱이 보내는 번호는 Play 주문 번호(GPA.…)로 웹훅 번호와 같은 종류다(SDK 매핑 기준, 실결제 확인 전).
+//   앱의 확정 요청이 웹훅보다 먼저 올 수 있어, ②로도 확인이 안 되면 웹훅을 몇 초 기다렸다 다시 본다.
+//   끝내 확인이 안 되면 409 — 앱은 2xx 가 아니면 번호를 재시도 큐에 남겨 다음 실행 때 다시 보낸다
+//   (구버전 앱 포함. App.jsx confirmPointPurchase). 그래서 "보류"는 반드시 2xx 가 아니어야 한다.
+//   지급 대상은 계속 "요청한 인증 uid"(6/18 결정 유지) — 웹훅의 app_user_id 는 대조에 쓰지 않는다.
+
+// 거래 번호 모양: Apple(숫자), Google(GPA.1234-…), RevenueCat 내부 id, 웹훅 대체 키(<app_user_id>-<ms>).
+// Firestore 문서 id 로 쓰이므로 '/' 등은 받지 않는다(예전엔 '/' 가 든 값이 try 밖에서 예외를 냈다).
+const TX_ID_RE = /^[A-Za-z0-9._:$~_-]{4,200}$/;
+const isValidTxId = (v) => typeof v === 'string' && TX_ID_RE.test(v) && !/^\.+$/.test(v) && !/^__.*__$/.test(v);
+
+// 웹훅을 기다리는 횟수·간격(확정 요청이 웹훅보다 먼저 온 경우). 기본 3회 × 1.5초.
+const CONFIRM_WAIT_TRIES = Number(process.env.POINT_CONFIRM_WAIT_TRIES || 3);
+const CONFIRM_WAIT_MS = Number(process.env.POINT_CONFIRM_WAIT_MS || 1500);
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// RevenueCat 에 물어본다: 이 uid 의 포인트 상품 구매 목록에 이 번호가 있는가.
+//   찾으면 { storeId } (스토어 거래 번호 = 웹훅이 쓰는 문서 키), 없거나 조회 실패면 null.
+//   RevenueCat 내부 id 로만 맞는 경우에도 문서 키는 스토어 번호로 통일한다 — 같은 구매를
+//   두 가지 번호로 두 번 받는 것을 막기 위해서다. 스토어 번호가 없는 항목은 인정하지 않는다.
+async function findRcPointPurchase(uid, txId) {
+    if (!REVENUECAT_SECRET_KEY) return null;
+    try {
+        const r = await axios.get(`${REVENUECAT_API}/subscribers/${encodeURIComponent(uid)}`, {
+            headers: { Authorization: `Bearer ${REVENUECAT_SECRET_KEY}`, 'Content-Type': 'application/json' },
+            timeout: 6000,
+        });
+        const list = r.data?.subscriber?.non_subscriptions?.[POINTS_PRODUCT_ID];
+        if (!Array.isArray(list)) return null;
+        for (const p of list) {
+            const storeId = p?.store_transaction_id != null ? String(p.store_transaction_id) : '';
+            const rcId = p?.id != null ? String(p.id) : '';
+            if (!isValidTxId(storeId)) continue;
+            if (storeId === txId || (rcId && rcId === txId)) return { storeId };
+        }
+        return null;
+    } catch (e) {
+        console.warn('[ConfirmPoint] RevenueCat lookup failed:', e?.response?.status || e?.message);
+        return null;
+    }
+}
+
+router.post('/api/confirm-point-purchase', requireAuth, rateLimit('confirm-point-purchase', { perMinute: 6, perHour: 30 }), async (req, res) => {
     if (!adminDb) return res.status(500).json({ error: 'Firestore not initialized' });
     const uid = req.uid;
-    const txId = String(req.body?.transactionId || '').trim();
+    const rawTx = req.body?.transactionId;
+    const txId = (typeof rawTx === 'string' || typeof rawTx === 'number') ? String(rawTx).trim() : '';
     if (!txId) return res.status(400).json({ error: 'transactionId required' });
     if (!uid) return res.status(401).json({ error: 'uid required' });
+    if (!isValidTxId(txId)) return res.status(400).json({ error: 'invalid transactionId' });
 
-    const purchaseRef = adminDb.collection('pointPurchases').doc(txId);
+    const purchases = adminDb.collection('pointPurchases');
     const userRef = adminDb.collection('users').doc(uid);
     const FieldValue = admin.firestore.FieldValue;
+    const alreadyGranted = () => {
+        console.log(`[ConfirmPoint] already granted tx=${txId}`);
+        return res.status(200).json({ success: true, granted: 0, alreadyGranted: true });
+    };
 
     try {
+        // 이 번호의 기록 상태 — 'claimable'(웹훅이 본 미지급 결제) / 'done'(이미 지급) / 'none'(기록 없음)
+        //   status 가 없는 문서는 6/18 이전 방식(웹훅이 그 자리에서 적립한 기록)이라 'done' 으로 본다.
+        const recordState = async (id) => {
+            const snap = await purchases.doc(id).get();
+            if (!snap.exists) return 'none';
+            const d = snap.data() || {};
+            if (d.status !== 'webhook_seen') return 'done';
+            return d.productId === POINTS_PRODUCT_ID ? 'claimable' : 'none';
+        };
+
+        let docId = txId;
+        let verifiedBy = '';
+
+        // ① 웹훅 기록
+        let state = await recordState(txId);
+        if (state === 'done') return alreadyGranted();
+        if (state === 'claimable') verifiedBy = 'webhook';
+
+        // ② RevenueCat 조회
+        if (!verifiedBy) {
+            const rc = await findRcPointPurchase(uid, txId);
+            if (rc) { docId = rc.storeId; verifiedBy = 'rc_api'; }
+        }
+
+        // ③ 웹훅이 아직 안 왔을 수 있다 — 잠깐 기다렸다 다시 본다
+        for (let i = 0; !verifiedBy && i < CONFIRM_WAIT_TRIES; i++) {
+            await sleep(CONFIRM_WAIT_MS);
+            state = await recordState(txId);
+            if (state === 'done') return alreadyGranted();
+            if (state === 'claimable') verifiedBy = 'webhook';
+        }
+
+        if (!verifiedBy) {
+            // 결제가 확인되지 않음 — 지급하지 않는다. 진짜 구매라면 웹훅 도착 뒤 앱의 재시도에서 지급된다.
+            console.warn(`[ConfirmPoint] UNVERIFIED tx=${txId} uid=${uid} — 지급 보류(409)`);
+            return res.status(409).json({ error: 'purchase_not_verified', pending: true });
+        }
+
+        const purchaseRef = purchases.doc(docId);
         const granted = await adminDb.runTransaction(async (t) => {
             const snap = await t.get(purchaseRef);
-            if (snap.exists && snap.data().status === 'granted') return false; // 이미 적립 — 멱등 skip
+            // 미지급 기록(webhook_seen)이거나 기록이 아직 없을 때만 지급 — 그 밖은 이미 지급된 것(멱등 skip)
+            if (snap.exists && snap.data().status !== 'webhook_seen') return false;
             // users 본문 increment(set+merge: 문서 부재 시 0 기준 생성) — 실결제 통화라 발열 가드상 통계류 아님.
             t.set(userRef, {
                 bonusPoints: FieldValue.increment(POINTS_AMOUNT),
@@ -706,23 +831,24 @@ router.post('/api/confirm-point-purchase', requireAuth, async (req, res) => {
             t.set(userRef.collection('bonusEvents').doc(), {
                 source: 'pointPurchase',
                 amount: POINTS_AMOUNT,
-                meta: { txId, via: 'client' },
+                meta: { txId: docId, via: 'client', verifiedBy },
                 createdAt: FieldValue.serverTimestamp(),
             });
-            // 멱등토큰 확정 (webhook_seen 이 먼저 와 있어도 granted 로 승격)
+            // 멱등토큰 확정 (webhook_seen 이 먼저 와 있으면 granted 로 승격)
             t.set(purchaseRef, {
                 uid,
                 status: 'granted',
                 source: 'client',
+                verifiedBy,
                 productId: POINTS_PRODUCT_ID,
                 amount: POINTS_AMOUNT,
                 grantedAt: FieldValue.serverTimestamp(),
             }, { merge: true });
             return true;
         });
-        if (granted) console.log(`[ConfirmPoint] +${POINTS_AMOUNT}pt to ${uid} (tx=${txId})`);
-        else console.log(`[ConfirmPoint] already granted tx=${txId}`);
-        return res.status(200).json({ success: true, granted: granted ? POINTS_AMOUNT : 0, alreadyGranted: !granted });
+        if (!granted) return alreadyGranted();
+        console.log(`[ConfirmPoint] +${POINTS_AMOUNT}pt to ${uid} (tx=${docId}, verifiedBy=${verifiedBy})`);
+        return res.status(200).json({ success: true, granted: POINTS_AMOUNT, alreadyGranted: false });
     } catch (e) {
         console.error('[ConfirmPoint] failed:', e?.message);
         return res.status(500).json({ error: 'grant failed' });

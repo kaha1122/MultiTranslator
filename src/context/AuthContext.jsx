@@ -35,14 +35,31 @@ let anonSignInInProgress = false;
 //     ② 보상흐름의 bonusPoints write(비휘발)가 같은 흐름에서 profile 전체를 갱신 → 값 lag 없음
 //     ③ 휘발성으로 인한 최악 = TTS 넛지 1회 오발화(자가복구, 크래시/데이터손실 무관). (grep 2026-06-17)
 //   lastTopUpDate(=daily-topup effect deps)·bonusPoints는 read되므로 추가 금지.
+//
+// [thermal 2026-12-19] 화면이 읽지 않는 누적 통계를 추가. 문장·장면·단어·듣기·프리토킹을 만들 때마다
+//   users 본문에 통계가 +1 되면서 App 전체가 다시 그려졌다(읽는 곳이 없는데도).
+//   · 종류별 생성 수 4개·totalFreeTalkCount·totalGoalAchievedDays: 쓰기만 하고 화면은 읽지 않음(grep 2026-12-19).
+//     ⚠ totalFreeTalkCount 는 context 값으로 내보내지만 받아 쓰는 곳이 없다. 쓰게 되면 이 목록에서 빼야 한다(값이 늦게 따라옴).
+//   · activeDayCount·lastActiveDay·lastActiveAt: useDailyProgress 가 트랜잭션 안에서 서버 값을 직접 읽는다(profile 미사용).
+//   통계 자체는 예전처럼 users 문서에 쌓인다(리포트 스크립트가 읽음) — 바뀌는 것은 "다시 그릴지" 판단뿐이다.
 const PROFILE_VOLATILE_FIELDS = [
     'updatedAt', 'ttsUsage',
     'lastAdRewardAt', 'adRewardCountDate', 'adRewardCount', 'bonusLastGrantedAt', 'lastTopUpAt',
+    'translationGenerateCount', 'sceneGenerateCount', 'vocabGenerateCount', 'listenGenerateCount',
+    'totalFreeTalkCount', 'totalGoalAchievedDays',
+    'activeDayCount', 'lastActiveDay', 'lastActiveAt',
 ];
+// 값 자체가 아니라 "넘었는지"만 읽는 필드 — 비교할 때만 뭉뚱그린다.
+//   totalGenerateCount: App.jsx 의 StarGuide 안내가 "1 이상인가"만 본다. 0→1 은 다시 그리고, 그 뒤 +1 은 그리지 않는다.
+//   ⚠ 이 숫자를 화면에 그대로 보여 주거나 다른 문턱값으로 읽게 되면 여기서 빼거나 문턱을 맞춰야 한다.
+const PROFILE_COARSE_FIELDS = {
+    totalGenerateCount: (v) => ((Number(v) || 0) >= 1 ? 1 : 0),
+};
 const profileEssence = (data) => {
     if (!data) return null;
     const copy = { ...data };
     for (const k of PROFILE_VOLATILE_FIELDS) delete copy[k];
+    for (const k of Object.keys(PROFILE_COARSE_FIELDS)) copy[k] = PROFILE_COARSE_FIELDS[k](copy[k]);
     try {
         // Firestore Timestamp는 toMillis로 정규화 — toJSON 유무/내부 표현 차이에 비교가 흔들리지 않게
         return JSON.stringify(copy, (key, val) =>

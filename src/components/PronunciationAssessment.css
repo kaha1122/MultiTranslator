@@ -123,6 +123,27 @@
     max-width: 360px;
 }
 
+/* 받아쓰기로 채점한 언어 안내(음소 단위 채점이 없는 언어) */
+.pron-assess-recog-note {
+    font-size: 0.78rem;
+    color: #475569;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    padding: 8px 12px;
+    border-radius: 10px;
+    text-align: center;
+    line-height: 1.4;
+    margin: 4px auto 0;
+    max-width: 360px;
+}
+
+.pron-assess-recog-heard {
+    margin-top: 4px;
+    color: #0f172a;
+    font-weight: 500;
+    word-break: break-word;
+}
+
 /* 밑줄 색상 분기 */
 .word-item.good .word-text {
     color: #10b981;

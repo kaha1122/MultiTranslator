@@ -153,7 +153,9 @@
     "errOmission": "Ausgelassen",
     "errInsertion": "Eingefügt",
     "errMispronunciation": "Falsch ausgesprochen",
-    "tapHint": "Tippen Sie auf ein Wort, um die detaillierte Phonemanalyse zu sehen"
+    "tapHint": "Tippen Sie auf ein Wort, um die detaillierte Phonemanalyse zu sehen",
+    "recogNotice": "Für diese Sprache gibt es noch keine Bewertung auf Phonemebene. Die Punktzahl zeigt, wie genau Ihr Satz erkannt wurde.",
+    "recogHeard": "Erkannt als"
   },
   "library": {
     "empty": "Bibliothek ist leer.\nWischen Sie wichtige Karten, um sie zu speichern!",

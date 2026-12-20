@@ -17,6 +17,8 @@ if (Capacitor.getPlatform() === 'ios') {
 } else if (Capacitor.getPlatform() === 'android') {
   // Android: 수동 Capgo OTA 운영 (autoUpdate: false)
   // — autoUpdate: true 시 appMovedToBackground → semaphoreWait 메인스레드 블로킹 → ANR 발생
+  // — 공용 capacitor.config.json 은 iOS 때문에 true 다. Android 사본만 빌드 때 false 로 바뀐다
+  //   (scripts/cap-android-updater-config.mjs, package.json "capacitor:copy:after"). 새 AAB 부터 적용.
   // — 수동 모드: 포그라운드에서 다운로드 → 다음 앱 실행 시 자동 적용
   CapacitorUpdater.notifyAppReady();
 

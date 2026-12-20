@@ -153,7 +153,9 @@
     "errOmission": "Bỏ sót",
     "errInsertion": "Thêm thừa",
     "errMispronunciation": "Phát âm sai",
-    "tapHint": "Chạm vào từ để xem phân tích âm vị chi tiết"
+    "tapHint": "Chạm vào từ để xem phân tích âm vị chi tiết",
+    "recogNotice": "Ngôn ngữ này chưa hỗ trợ chấm điểm theo âm vị. Điểm cho biết câu bạn nói được nhận dạng chính xác đến mức nào.",
+    "recogHeard": "Nhận dạng được"
   },
   "library": {
     "empty": "Thư viện trống.\nVuốt các thẻ quan trọng để lưu!",

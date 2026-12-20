@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { VoiceRecorder } from 'capacitor-voice-recorder';
-import { authFetch, getAuthHeaders } from '../utils/authFetch';
+import { authFetch, getAuthHeaders, fetchWithTimeout } from '../utils/authFetch';
 
 // Android/iOS 네이티브 오디오 세션 제어 — useAudioRecorder와 동일 인스턴스
 const BluetoothAudio = registerPlugin('BluetoothAudio');
@@ -72,10 +72,11 @@ export function useFreeTalkRecorder({ langCode, onTranscript, sourceLang }) {
             // Content-Type 명시 제거 — FormData는 브라우저가 자동 설정
             delete headers['Content-Type'];
 
-            const res = await fetch(`${SERVER_URL}/api/converse-stt`, {
+            const res = await fetchWithTimeout(`${SERVER_URL}/api/converse-stt`, {
                 method: 'POST',
                 headers,
                 body: form,
+                timeoutMs: 75000, // 서버 받아쓰기의 자체 한도(60초)보다 조금 길게
             });
             if (!res.ok) {
                 const errBody = await res.json().catch(() => ({}));

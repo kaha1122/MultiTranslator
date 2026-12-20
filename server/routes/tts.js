@@ -5,6 +5,7 @@ const { rateLimit } = require('../middleware/rateLimit');
 const ttsCache = require('../utils/ttsCache');
 const ttsDurable = require('../utils/ttsDurableCache');
 const { recordTtsUsage } = require('../utils/ttsUsage');
+const { resolveAzureCreds } = require('../utils/azureCreds');
 
 const router = express.Router();
 
@@ -61,9 +62,11 @@ const AZURE_TTS_VOICE_MAP = {
 
 // 간단한 deterministic 해시 — dialogueSeed로부터 스왑 여부 결정
 const simpleHash = (str) => {
+    // 숫자 등 문자열이 아닌 값이 와도 죽지 않게, 문자열로 바꾼 값 하나만 쓴다.
+    const s = String(str || '');
     let h = 0;
-    for (let i = 0; i < String(str || '').length; i++) {
-        h = ((h << 5) - h + str.charCodeAt(i)) | 0;
+    for (let i = 0; i < s.length; i++) {
+        h = ((h << 5) - h + s.charCodeAt(i)) | 0;
     }
     return Math.abs(h);
 };
@@ -128,8 +131,11 @@ router.post('/api/azure-tts', requireAuth, rateLimit('azure-tts', { perMinute: 3
         return res.status(413).json({ error: `Text too long (max ${MAX_TTS_CHARS} chars)` });
     }
 
-    const azureKey    = byokAzureKey    || AZURE_KEY;
-    const azureRegion = byokAzureRegion || AZURE_REGION;
+    // 키·리전은 짝으로만 고른다 — 서버 키는 서버 리전과만, 사용자 리전은 사용자 키와만(utils/azureCreds.js).
+    const creds = resolveAzureCreds(byokAzureKey, byokAzureRegion, AZURE_KEY, AZURE_REGION);
+    if (creds.error) return res.status(400).json({ error: creds.error });
+    const azureKey    = creds.key;
+    const azureRegion = creds.region;
     if (!azureKey || !azureRegion) return res.status(500).json({ error: 'Azure TTS not configured' });
 
     const voiceInfo       = AZURE_TTS_VOICE_MAP[langCode] || { voiceFemale: 'en-US-JennyNeural', voiceMale: 'en-US-GuyNeural', styles: ['chat'] };
@@ -142,7 +148,7 @@ router.post('/api/azure-tts', requireAuth, rateLimit('azure-tts', { perMinute: 3
     let ssml;
     if (Array.isArray(turns) && turns.length > 0) {
         // 대화 모드: speaker 'A'/'B'를 여성/남성 voice로 교차. dialogueSeed 기반 deterministic 스왑.
-        const seedStr = dialogueSeed || turns.map(t => t.text || '').join('|');
+        const seedStr = dialogueSeed || turns.map(t => ((t && typeof t.text === 'string') ? t.text : '')).join('|');
         const swap = (simpleHash(seedStr) % 2) === 1;
         const voiceForA = swap ? voiceMale : voiceFemale;
         const voiceForB = swap ? voiceFemale : voiceMale;
@@ -170,7 +176,7 @@ router.post('/api/azure-tts', requireAuth, rateLimit('azure-tts', { perMinute: 3
     const billable = ssml.replace(/<\/?(speak|voice)[^>]*>/gi, '').length;
 
     // 캐시 조회 — 동일 SSML이면 Azure 재합성 없이 즉시 반환 (BYOK는 bypass)
-    const useCache = !byokAzureKey;
+    const useCache = !creds.byok;
     // durable: 고정/공통 콘텐츠(온보딩·seed)만 영속(Storage) write-through 캐시 사용
     const useDurable = useCache && durable === true && ttsDurable.isEnabled();
     if (useCache) {
@@ -210,7 +216,7 @@ router.post('/api/azure-tts', requireAuth, rateLimit('azure-tts', { perMinute: 3
         const buf = Buffer.from(response.data);
         if (useCache) ttsCache.set(ssml, buf); // 성공 응답만 캐시
         if (useDurable) ttsDurable.set(ssml, buf).catch(() => {}); // write-through(fire-and-forget) — 영속 저장
-        if (VERBOSE) console.log(`[AzureTTS] MISS id=${id} lang=${langCode} billable=${billable} → Azure 합성(과금 발생)${byokAzureKey ? ' [BYOK·캐시제외]' : ''}${useDurable ? ' [durable→Storage]' : ''}`);
+        if (VERBOSE) console.log(`[AzureTTS] MISS id=${id} lang=${langCode} billable=${billable} → Azure 합성(과금 발생)${creds.byok ? ' [BYOK·캐시제외]' : ''}${useDurable ? ' [durable→Storage]' : ''}`);
         if (useCache) recordTtsUsage(req.uid, { hit: false, billable }); // BYOK(our 비용 아님)는 제외
         res.set('Content-Type', 'audio/mpeg');
         res.send(buf);

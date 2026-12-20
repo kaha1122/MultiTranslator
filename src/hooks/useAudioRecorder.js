@@ -33,6 +33,10 @@ const getApiUrl = () => {
     return 'http://localhost:5000'; // 최후의 기본값
 };
 
+// 서버 응답을 기다리는 한도. 발음 평가는 보통 2~5초(서버가 Azure 를 3번까지 다시 시도해도 10초 안쪽).
+const ANALYZE_TIMEOUT_MS = 45000;
+const COACH_TIMEOUT_MS = 30000;
+
 // 커스텀 훅: 오디오 녹음과 관련된 복잡한 로직을 이곳으로 모두 분리(모듈화)했습니다.
 // 이렇게 분리하면 컴포넌트(TranslationCard)는 화면을 예쁘게 그리는 데에만 온전히 집중할 수 있습니다.
 // 텍스트를 고유한 ID(숫자)로 변환하는 간단한 해시 함수 (파일 이름 생성용)
@@ -46,6 +50,9 @@ export const useAudioRecorder = (text, langCode, sourceLangCode, onTrialLimitRea
     const [isAnalyzing, setIsAnalyzing] = useState(false);
     const [assessmentResult, setAssessmentResult] = useState(null);
     const [coachTip, setCoachTip] = useState(null);
+    const [coachLoading, setCoachLoading] = useState(false); // 점수는 떴고 코칭만 아직 오는 중
+    // 몇 번째 평가인지 — 늦게 도착한 앞 평가의 코칭이 새 평가 화면에 끼어들지 않게 한다.
+    const analysisSeqRef = useRef(0);
     const [errorMsg, setErrorMsg] = useState(null);
     const [saveMessage, setSaveMessage] = useState(null);
     const [micDenied, setMicDenied] = useState(false); // iOS 권한 거부 → Settings 이동 안내용
@@ -373,6 +380,20 @@ export const useAudioRecorder = (text, langCode, sourceLangCode, onTrialLimitRea
         return () => window.removeEventListener('app-background', handleBackground);
     }, []);
 
+    // 점수를 먼저 받은 뒤 코칭만 따로 가져온다(서버 /api/pron-coach). 실패해도 점수 화면은 그대로다.
+    const fetchCoachTip = async (token, seq, apiUrl) => {
+        setCoachLoading(true);
+        try {
+            const headers = await getAuthHeaders();
+            const r = await axios.post(`${apiUrl}/api/pron-coach`, { token }, { headers, timeout: COACH_TIMEOUT_MS });
+            if (analysisSeqRef.current === seq && r.data?.tip) setCoachTip(r.data.tip);
+        } catch (e) {
+            console.warn('[AudioRecorder] 코칭 팁을 못 받음(점수는 표시됨):', e?.message || e);
+        } finally {
+            if (analysisSeqRef.current === seq) setCoachLoading(false);
+        }
+    };
+
     // 3. 발음 분석 서버로 전송하는 함수
     const analyzeFullPronunciation = async (blob, mimeType) => {
         // [방어선] 기준 텍스트(reference)가 비었거나 풀리지 않은 경우 서버 전송 자체를 막는다.
@@ -386,8 +407,10 @@ export const useAudioRecorder = (text, langCode, sourceLangCode, onTrialLimitRea
             setErrorMsg(getT(sourceLangCode, 'errors.retryPronunciation') || 'Please try again.');
             return;
         }
+        const seq = ++analysisSeqRef.current;
         setAssessmentResult(null);
         setCoachTip(null);
+        setCoachLoading(false);
         setIsAnalyzing(true);
         const formData = new FormData();
 
@@ -406,6 +429,8 @@ export const useAudioRecorder = (text, langCode, sourceLangCode, onTrialLimitRea
         }
         // 온보딩 등 무차감 컨텍스트(skipCount)는 코칭 팁 미표시 → 서버 Gemini 호출 생략
         if (skipCount) formData.append('skipCoaching', '1');
+        // 점수를 먼저 받고 코칭은 뒤에 따로 받는다(옛 서버는 이 값을 무시하고 예전처럼 한 번에 준다).
+        else formData.append('deferCoaching', '1');
 
         try {
             // 1. 발음 평가 서버 요청
@@ -413,6 +438,7 @@ export const useAudioRecorder = (text, langCode, sourceLangCode, onTrialLimitRea
             const authHeaders = await getAuthHeaders();
             const response = await axios.post(`${apiUrl}/analyze`, formData, {
                 headers: authHeaders,
+                timeout: ANALYZE_TIMEOUT_MS, // 응답이 영영 안 오면 돌아가는 표시가 멈추지 않던 문제
             });
             const assessment = response.data.assessment;
             const coaching = response.data.coaching;
@@ -426,6 +452,7 @@ export const useAudioRecorder = (text, langCode, sourceLangCode, onTrialLimitRea
             // 2. 상태 업데이트 (여기서 점수가 보입니다)
             setAssessmentResult(assessment);
             setCoachTip(coaching?.tip || null);
+            if (!coaching?.tip && coaching?.token) fetchCoachTip(coaching.token, seq, apiUrl);
 
             // 발음 카운터 증가 (trial: trialPronCount, pro: proPronCount) — skipCount면 무차감
             if (!skipCount) {
@@ -478,8 +505,10 @@ export const useAudioRecorder = (text, langCode, sourceLangCode, onTrialLimitRea
 
     // 4. 발음 분석 결과 초기화 함수
     const resetAssessment = () => {
+        analysisSeqRef.current++; // 오는 중이던 코칭은 버린다
         setAssessmentResult(null);
         setCoachTip(null);
+        setCoachLoading(false);
         setErrorMsg(null);
         setSaveMessage(null);
     };
@@ -489,6 +518,7 @@ export const useAudioRecorder = (text, langCode, sourceLangCode, onTrialLimitRea
         isAnalyzing,
         assessmentResult,
         coachTip,
+        coachLoading,
         errorMsg,
         saveMessage,
         micDenied,

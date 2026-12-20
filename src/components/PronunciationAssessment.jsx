@@ -31,7 +31,10 @@ const PronunciationAssessment = ({ data, sourceLangCode, langCode, onSpeak, ttsS
             count = parseInt(localStorage.getItem(HINT_COUNT_KEY) || '0', 10) || 0;
         } catch { /* ignore */ }
 
-        if (count < HINT_MAX_COUNT) {
+        // 받아쓰기로 채점한 언어(mode 'recognition')는 음소 자료가 없어 "탭하면 음소 분석" 안내·자동 열기를 하지 않는다.
+        if (data.mode === 'recognition') {
+            setShowTapHint(false);
+        } else if (count < HINT_MAX_COUNT) {
             setShowTapHint(true);
             try { localStorage.setItem(HINT_COUNT_KEY, String(count + 1)); } catch { /* ignore */ }
             // 첫 poor(<60) 단어 자동 오픈 — 교육 효과
@@ -50,6 +53,9 @@ const PronunciationAssessment = ({ data, sourceLangCode, langCode, onSpeak, ttsS
     // fluencyScore       = 유창성 점수
     // prosodyScore       = 운율감 점수 (미지원 언어는 서버에서 추정값 제공)
     const { pronunciationScore = 0, accuracyScore = 0, fluencyScore = 0, prosodyScore = 0, words = [] } = data;
+    // mode 'recognition' = Azure 발음 평가가 없는 언어. 서버가 받아쓰기 결과를 기준 문장과 견줘 낸 점수라
+    // 유창성·운율 값이 따로 없다(서버는 옛 화면용으로 같은 값을 채워 보낸다) → 두 칸을 숨기고 안내를 붙인다.
+    const isRecognitionMode = data.mode === 'recognition';
 
     const getScoreColor = (score) => {
         if (score >= 80) return '#10b981';
@@ -78,19 +84,32 @@ const PronunciationAssessment = ({ data, sourceLangCode, langCode, onSpeak, ttsS
                     </div>
                     <span className="score-label">{t('scores.accuracy')}</span>
                 </div>
-                <div className="score-card">
-                    <div className="score-circle" style={{ '--score': fluencyScore, '--color': getScoreColor(fluencyScore) }}>
-                        <span>{fluencyScore}</span>
+                {!isRecognitionMode && (
+                    <div className="score-card">
+                        <div className="score-circle" style={{ '--score': fluencyScore, '--color': getScoreColor(fluencyScore) }}>
+                            <span>{fluencyScore}</span>
+                        </div>
+                        <span className="score-label">{t('scores.fluency')}</span>
                     </div>
-                    <span className="score-label">{t('scores.fluency')}</span>
-                </div>
-                <div className="score-card">
-                    <div className="score-circle" style={{ '--score': prosodyScore, '--color': getScoreColor(prosodyScore) }}>
-                        <span>{prosodyScore}</span>
+                )}
+                {!isRecognitionMode && (
+                    <div className="score-card">
+                        <div className="score-circle" style={{ '--score': prosodyScore, '--color': getScoreColor(prosodyScore) }}>
+                            <span>{prosodyScore}</span>
+                        </div>
+                        <span className="score-label">{t('scores.prosody')}</span>
                     </div>
-                    <span className="score-label">{t('scores.prosody')}</span>
-                </div>
+                )}
             </div>
+
+            {isRecognitionMode && (
+                <div className="pron-assess-recog-note">
+                    <div>{t('scores.recogNotice')}</div>
+                    {data.recognizedText && (
+                        <div className="pron-assess-recog-heard">{t('scores.recogHeard')}: “{data.recognizedText}”</div>
+                    )}
+                </div>
+            )}
 
             {/* 내 목소리 다시 듣기 버튼 */}
             {data.audioUrl && (

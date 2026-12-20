@@ -153,7 +153,9 @@
     "errOmission": "省略",
     "errInsertion": "多余",
     "errMispronunciation": "发音错误",
-    "tapHint": "点击单词可查看音素级详细分析"
+    "tapHint": "点击单词可查看音素级详细分析",
+    "recogNotice": "该语言暂不支持音素级评分。分数表示你说的句子被识别的准确程度。",
+    "recogHeard": "识别结果"
   },
   "library": {
     "empty": "词库为空。\n滑动重要卡片以保存！",

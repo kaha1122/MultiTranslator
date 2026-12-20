@@ -65,7 +65,7 @@ export function VocabWordCard({
         : practiceText;
 
     const {
-        isRecording, isAnalyzing, assessmentResult, coachTip,
+        isRecording, isAnalyzing, assessmentResult, coachTip, coachLoading,
         errorMsg, saveMessage, micDenied, openAppSettings, startRecording, stopRecording, resetAssessment,
     } = useAudioRecorder(referenceText, selectedLang, sourceLang, onTrialLimitReached, onPronSuccess);
 
@@ -263,10 +263,12 @@ export function VocabWordCard({
                 </div>
 
                 {/* AI 코치 피드백 */}
-                {coachTip && (
+                {(coachTip || coachLoading) && (
                     <div className="vocab-coach-area">
                         <span className="vocab-coach-label">AI PRO COACH</span>
-                        <p className="vocab-coach-text">"{coachTip}"</p>
+                        {coachTip
+                            ? <p className="vocab-coach-text">"{coachTip}"</p>
+                            : <p className="vocab-coach-text" style={{ opacity: 0.5 }}>…</p>}
                     </div>
                 )}
             </div>

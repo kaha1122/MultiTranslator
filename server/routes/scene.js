@@ -40,11 +40,15 @@ router.post('/api/scene-sentence', requireAuth, rateLimit('scene-sentence', { pe
     const styleDesc = STYLE_DESC[speechStyle] || STYLE_DESC.formal;
 
     let avoidBlock = '';
-    if (avoidSentences && avoidSentences.length > 0) {
-        const recent = avoidSentences.slice(-10);
-        const olderCount = avoidSentences.length - recent.length;
+    // 배열이 아니거나 문자열이 아닌 원소는 버린다(문자열이 오면 .map 에서 예외가 나던 자리).
+    const avoidList = Array.isArray(avoidSentences)
+        ? avoidSentences.filter(s => typeof s === 'string' && s.trim()).map(s => s.slice(0, 300))
+        : [];
+    if (avoidList.length > 0) {
+        const recent = avoidList.slice(-10);
+        const olderCount = avoidList.length - recent.length;
         avoidBlock = `\n### [Previous Sentences — STRICT EXCLUSION]
-The learner has already practiced ${avoidSentences.length} sentences. Do NOT reuse the same core verb, topic, or sentence structure as ANY of them.
+The learner has already practiced ${avoidList.length} sentences. Do NOT reuse the same core verb, topic, or sentence structure as ANY of them.
 ${olderCount > 0 ? `(${olderCount} older sentences omitted for brevity)\n` : ''}Recent sentences to explicitly avoid:
 ${recent.map((s, i) => `${i + 1}. "${s}"`).join('\n')}\n`;
     }
@@ -165,11 +169,15 @@ router.post('/api/scene-answer', requireAuth, rateLimit('scene-answer', { perMin
     const styleDesc = STYLE_DESC[speechStyle] || STYLE_DESC.formal;
 
     let avoidBlock = '';
-    if (avoidSentences && avoidSentences.length > 0) {
-        const recent = avoidSentences.slice(-10);
-        const olderCount = avoidSentences.length - recent.length;
+    // 배열이 아니거나 문자열이 아닌 원소는 버린다(문자열이 오면 .map 에서 예외가 나던 자리).
+    const avoidList = Array.isArray(avoidSentences)
+        ? avoidSentences.filter(s => typeof s === 'string' && s.trim()).map(s => s.slice(0, 300))
+        : [];
+    if (avoidList.length > 0) {
+        const recent = avoidList.slice(-10);
+        const olderCount = avoidList.length - recent.length;
         avoidBlock = `\n### [Previous Reply Sentences — STRICT EXCLUSION]
-The learner has already practiced ${avoidSentences.length} reply sentences. Do NOT reuse the same core verb, topic, or sentence structure as ANY of them.
+The learner has already practiced ${avoidList.length} reply sentences. Do NOT reuse the same core verb, topic, or sentence structure as ANY of them.
 ${olderCount > 0 ? `(${olderCount} older sentences omitted for brevity)\n` : ''}Recent replies to explicitly avoid:
 ${recent.map((s, i) => `${i + 1}. "${s}"`).join('\n')}\n`;
     }

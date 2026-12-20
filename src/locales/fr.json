@@ -153,7 +153,9 @@
     "errOmission": "Omis",
     "errInsertion": "Ajouté",
     "errMispronunciation": "Mal prononcé",
-    "tapHint": "Appuyez sur un mot pour voir l'analyse phonémique détaillée"
+    "tapHint": "Appuyez sur un mot pour voir l'analyse phonémique détaillée",
+    "recogNotice": "L'évaluation par phonème n'est pas encore disponible pour cette langue. Le score indique avec quelle précision votre phrase a été reconnue.",
+    "recogHeard": "Phrase reconnue"
   },
   "library": {
     "empty": "La bibliothèque est vide.\nFaites glisser les cartes importantes pour les sauvegarder !",

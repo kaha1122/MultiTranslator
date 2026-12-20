@@ -48,18 +48,15 @@ service cloud.firestore {
       // 포인트/크레딧: 클라는 차감만 가능 (적립은 전부 서버 — daily-topup/adReward/
       //   webhook/referral/streak/reviewBonus가 Admin SDK로 기록)
       //
-      // ⏳ [한시 예외 — OTA 2.0.28 보급 후 제거할 것] 구버전(≤2.0.27) 클라의
-      //   claimDailyTopUp은 Firestore 직접 쓰기(bonusPoints +10/+30 + lastTopUpDate 갱신).
-      //   이 예외가 없으면 구버전 Trial 유저의 일일 충전이 업데이트 적용 전 1세션 동안 실패.
-      //   조건을 정확히 그 쓰기 모양으로 제한: 증가폭 ≤30 + lastTopUpDate 단조 증가 동반.
-      //   (남용해도 소액 + 실비용은 서버 rate limit이 차단. 제거 시 dailyTopUpLegacy()를
-      //   false로 바꾸고 재배포: cd server && node _deploy-firestore-rules.js --release)
+      // [2026-12-19 한시 예외 종료] 구버전(≤2.0.27) 클라의 일일 충전 직접 쓰기
+      //   (bonusPoints +10/+30 + lastTopUpDate 갱신)를 한동안 허용하던 예외를 닫았다.
+      //   현재 앱은 2.1.x 이고 일일 충전은 서버(/api/bonus/daily-topup)가 한다.
+      //   열려 있는 동안에는 lastTopUpDate 문자열만 계속 키우면 한 번에 30pt 씩 횟수 제한 없이
+      //   스스로 적립할 수 있었다(예: '2026-12-19' → '2026-12-19a' → …).
+      //   ⚠ 이 파일을 고친 것만으로는 적용되지 않는다 — 배포해야 한다:
+      //      cd server && node _deploy-firestore-rules.js --release
       function dailyTopUpLegacy() {
-        return ('bonusPoints' in request.resource.data)
-            && request.resource.data.bonusPoints > resource.data.get('bonusPoints', 0)
-            && request.resource.data.bonusPoints <= resource.data.get('bonusPoints', 0) + 30
-            && ('lastTopUpDate' in request.resource.data)
-            && request.resource.data.lastTopUpDate > resource.data.get('lastTopUpDate', '');
+        return false;
       }
       function pointsSafe() {
         return (!('bonusPoints' in request.resource.data)

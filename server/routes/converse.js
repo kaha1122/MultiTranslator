@@ -6,9 +6,14 @@ const multer = require('multer');
 const sdk = require('microsoft-cognitiveservices-speech-sdk');
 const { requireAuth } = require('../middleware/auth');
 const { rateLimit } = require('../middleware/rateLimit');
-const { buildStartPrompt, buildReplyPrompt, buildSummarizePrompt } = require('../utils/conversationPrompt');
+const {
+    buildStartPrompt, buildReplyPrompt, buildSummarizePrompt,
+    buildFastReplyPrompt, buildCoachPrompt, pickPersonaKey, resolvePersona,
+} = require('../utils/conversationPrompt');
+const { createStash } = require('../utils/pendingStash');
 const { stripAnnotations } = require('../utils/stripAnnotations');
 const { callGeminiJson } = require('../utils/geminiCall');
+const { resolveAzureCreds } = require('../utils/azureCreds');
 
 const router = express.Router();
 
@@ -22,6 +27,30 @@ const upload = multer({ dest: UPLOADS_DIR, limits: { fileSize: 10 * 1024 * 1024 
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
 const AZURE_KEY = process.env.AZURE_SPEECH_KEY;
 const AZURE_REGION = process.env.AZURE_SPEECH_REGION;
+
+// ── 요청 본문 정리 (2026-12-19) ───────────────────────────────────────────
+// 프롬프트를 만드는 코드(conversationPrompt.js)는 try 밖에서 돌고, 배열 원소가 객체라고 믿는다.
+// 모양이 다른 값(null 원소, 문자열 history 등)이 오면 예외가 나므로 여기서 미리 걸러 낸다.
+// 글자 수 상한은 정상 값(문장·코칭 한 건)보다 넉넉히 큰 값 — 정상 요청은 닿지 않는다.
+const MAX_HISTORY_TEXT = 2000;
+const isPlainObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+const clip = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
+function sanitizeHistory(list) {
+    if (!Array.isArray(list)) return [];
+    return list.filter(isPlainObject).map((h) => {
+        const out = { ...h, text: clip(h.text, MAX_HISTORY_TEXT) };
+        if ('coachingTip' in h) out.coachingTip = clip(h.coachingTip, MAX_HISTORY_TEXT);
+        return out;
+    });
+}
+function sanitizeAvoidSituations(list) {
+    if (!Array.isArray(list)) return [];
+    return list.filter(isPlainObject).map((s) => ({
+        ...s,
+        summary: clip(s.summary, 500),
+        dimensions: isPlainObject(s.dimensions) ? s.dimensions : {},
+    }));
+}
 
 // ── /api/converse-tts에서 voice/style을 결정하기 위한 매핑 ────────────────
 // scene/listening/scene-answer와 동일한 voice 모음을 활용하기 위해 tts.js와 동일 정의를
@@ -145,7 +174,7 @@ function getNarrationVoice(_sourceLang, _targetLang) {
 //   기존 /api/scene-sentence + /api/scene-answer 의 Phase/Rules/스키마를 재활용.
 // ─────────────────────────────────────────────────────────────────────────
 router.post('/api/converse-start', requireAuth, rateLimit('converse-start', { perMinute: 10, perHour: 60 }), async (req, res) => {
-    const { scene, category, isCustom, targetLang, sourceLang, difficulty, speechStyle, byokGeminiKey, avoidSituations } = req.body || {};
+    const { scene, category, isCustom, targetLang, sourceLang, difficulty, speechStyle, byokGeminiKey, avoidSituations, mode } = req.body || {};
     if (typeof scene === 'string' && scene.length > 500) {
         return res.status(413).json({ error: 'Scene text too long (max 500 chars)' });
     }
@@ -155,11 +184,14 @@ router.post('/api/converse-start', requireAuth, rateLimit('converse-start', { pe
     const geminiKey = byokGeminiKey || GEMINI_API_KEY;
     if (!geminiKey) return res.status(500).json({ error: 'Gemini API key not configured' });
 
-    const prompt = buildStartPrompt({
+    const splitStart = mode === 'split' && splitEnabled();
+    const basePrompt = buildStartPrompt({
         scene, category, isCustom: isCustom === true,
         targetLang, sourceLang, difficulty, speechStyle,
-        avoidSituations: Array.isArray(avoidSituations) ? avoidSituations : [],
+        avoidSituations: sanitizeAvoidSituations(avoidSituations),
     });
+    // 새 앱에만: 이름 자리에 빈칸 표시가 나오지 않게 끝에 한 단락을 붙인다(진짜 모델 시험 2026-12-20 — 9번 중 3번 나옴).
+    const prompt = splitStart ? basePrompt + START_NO_PLACEHOLDER_NOTE : basePrompt;
 
     // prompt size monitoring — Gemini Flash-Lite input limit 32K tokens.
     // 50KB chars ≈ 14K tokens 임계값. 추세 모니터링용 (실제 차단 X).
@@ -172,13 +204,20 @@ router.post('/api/converse-start', requireAuth, rateLimit('converse-start', { pe
     // temperature 1.3 → 1.0 (사용자 결정): BRANCH 룰(특히 BRANCH C TOPIC) 준수 ↑
     // + placeholder/언어 swap 위반 ↓. 시나리오 다양성은 Anti-Duplication 의
     // dimensions rotation 이 보완.
-    const result = await callGeminiJson(prompt, geminiKey, {
+    const startOpts = {
         genConfig: { temperature: 1.0, topK: 64, topP: 0.95, responseMimeType: 'application/json' },
         validate: (p) => p?.intro?.text && p?.firstUserTurn?.sentence && p?.firstAiReply?.sentence,
         label: 'ConverseStart',
-    });
+    };
+    let result = await callGeminiJson(prompt, geminiKey, startOpts);
     if (result.error) {
         return res.status(result.status).json({ error: result.userMsg || 'Failed to generate conversation start' });
+    }
+    // 그래도 빈칸 표시가 남았으면 한 번만 다시 만든다. 두 번째도 그러면 첫 결과를 그대로 쓴다(오류로 만들지 않는다).
+    if (splitStart && startHasPlaceholder(result.parsed)) {
+        console.warn('[ConverseStart] placeholder in opener → one more try');
+        const retry = await callGeminiJson(prompt, geminiKey, startOpts);
+        if (!retry.error && !startHasPlaceholder(retry.parsed)) result = retry;
     }
     try {
         const parsed = result.parsed;
@@ -195,6 +234,12 @@ router.post('/api/converse-start', requireAuth, rateLimit('converse-start', { pe
         parsed.establishedFacts = Array.isArray(parsed.establishedFacts)
             ? parsed.establishedFacts.filter(f => typeof f === 'string' && f.trim()).map(f => f.trim())
             : [];
+        // "답 먼저" 경로를 쓰는 새 앱(mode:'split')에는 이 세션의 상대역 인물 키를 정해 준다.
+        //   앱은 scenarioMeta 를 그대로 간직했다가 매 턴 되돌려 보내므로 한 세션 내내 같은 인물이 된다.
+        //   키는 서버의 표에 있는 것만 통한다(conversationPrompt.js resolvePersona).
+        if (mode === 'split' && splitEnabled()) {
+            parsed.scenarioMeta = { ...(isPlainObject(parsed.scenarioMeta) ? parsed.scenarioMeta : {}), persona: pickPersonaKey() };
+        }
         res.json(parsed);
     } catch (e) {
         console.error('[ConverseStart] Unexpected:', e.message);
@@ -215,8 +260,11 @@ router.post('/api/converse-tts', requireAuth, rateLimit('converse-tts', { perMin
     }
     if (!text || !langCode) return res.status(400).json({ error: 'Missing text or langCode' });
 
-    const azureKey = byokAzureKey || AZURE_KEY;
-    const azureRegion = byokAzureRegion || AZURE_REGION;
+    // 키·리전은 짝으로만 고른다 — 서버 키는 서버 리전과만, 사용자 리전은 사용자 키와만(utils/azureCreds.js).
+    const creds = resolveAzureCreds(byokAzureKey, byokAzureRegion, AZURE_KEY, AZURE_REGION);
+    if (creds.error) return res.status(400).json({ error: creds.error });
+    const azureKey = creds.key;
+    const azureRegion = creds.region;
     if (!azureKey || !azureRegion) return res.status(500).json({ error: 'Azure TTS not configured' });
 
     const voiceInfo = AZURE_TTS_VOICE_MAP[langCode] || { voiceFemale: 'en-US-JennyNeural', voiceMale: 'en-US-GuyNeural', styles: ['chat'] };
@@ -307,8 +355,11 @@ router.post('/api/converse-coach-tts', requireAuth, rateLimit('coach-tts', { per
         return res.status(204).end();
     }
 
-    const azureKey = byokAzureKey || AZURE_KEY;
-    const azureRegion = byokAzureRegion || AZURE_REGION;
+    // 키·리전은 짝으로만 고른다(utils/azureCreds.js).
+    const creds = resolveAzureCreds(byokAzureKey, byokAzureRegion, AZURE_KEY, AZURE_REGION);
+    if (creds.error) return res.status(400).json({ error: creds.error });
+    const azureKey = creds.key;
+    const azureRegion = creds.region;
     if (!azureKey || !azureRegion) return res.status(500).json({ error: 'Azure TTS not configured' });
 
     const sourceLocale = narrationVoice.split('-').slice(0, 2).join('-');
@@ -384,104 +435,21 @@ router.post('/api/converse-coach-tts', requireAuth, rateLimit('coach-tts', { per
 //   요청: multipart/form-data { audio: file, langCode: string }
 //   응답: { transcript: string, durationMs: number }
 // ─────────────────────────────────────────────────────────────────────────
-const azureLangMap = {
-    'en': 'en-US', 'ja': 'ja-JP', 'zh': 'zh-CN', 'zh-CN': 'zh-CN', 'zh-TW': 'zh-TW',
-    'ko': 'ko-KR', 'es': 'es-ES', 'fr': 'fr-FR', 'de': 'de-DE', 'ru': 'ru-RU',
-    'pt-BR': 'pt-BR', 'pt': 'pt-BR', 'vi': 'vi-VN', 'ar': 'ar-SA', 'bn': 'bn-IN',
-    'bg': 'bg-BG', 'hr': 'hr-HR', 'cs': 'cs-CZ', 'da': 'da-DK', 'nl': 'nl-NL',
-    'et': 'et-EE', 'fi': 'fi-FI', 'el': 'el-GR', 'he': 'he-IL', 'hi': 'hi-IN',
-    'hu': 'hu-HU', 'id': 'id-ID', 'it': 'it-IT', 'lv': 'lv-LV', 'lt': 'lt-LT',
-    'no': 'nb-NO', 'pl': 'pl-PL', 'ro': 'ro-RO', 'sr': 'sr-RS', 'sk': 'sk-SK',
-    'sl': 'sl-SI', 'sw': 'sw-KE', 'sv': 'sv-SE', 'th': 'th-TH', 'tr': 'tr-TR',
-    'uk': 'uk-UA',
-};
-
-/**
- * 긴 발화(2~3문장, 중간 호흡) 안정 인식을 위한 Continuous Recognition.
- *
- * recognizeOnceAsync 는 첫 phrase 종료(=일정 침묵 감지) 시점에 즉시 종료해
- * 학습자가 호흡/생각하는 사이에 뒷문장이 잘림. Continuous는 audio 파일이 끝날 때까지
- * 모든 phrase를 recognized 이벤트로 캡처하고, sessionStopped 시점에 모아서 반환.
- *
- * EndSilenceTimeoutMs 도 1500ms 로 상향 — 단어 사이 짧은 pause가 phrase 분할로
- * 이어지는 빈도를 줄여 자연스러운 transcript 생성.
- */
-function recognizeFromWav(wavPath, azureLocale, azureKey, azureRegion) {
-    return new Promise((resolve, reject) => {
-        let recognizer;
-        let timeoutHandle;
-        let settled = false;
-        const transcripts = [];
-
-        const safeClose = () => {
-            if (timeoutHandle) { clearTimeout(timeoutHandle); timeoutHandle = null; }
-            try { recognizer && recognizer.stopContinuousRecognitionAsync(() => { try { recognizer.close(); } catch { /* noop */ } }); }
-            catch { try { recognizer && recognizer.close(); } catch { /* noop */ } }
-        };
-        const finish = (err, payload) => {
-            if (settled) return;
-            settled = true;
-            safeClose();
-            if (err) reject(err);
-            else resolve(payload);
-        };
-
-        try {
-            const audioConfig = sdk.AudioConfig.fromWavFileInput(fs.readFileSync(wavPath));
-            const speechConfig = sdk.SpeechConfig.fromSubscription(azureKey, azureRegion);
-            speechConfig.speechRecognitionLanguage = azureLocale;
-            // 긴 발화 안정성을 위한 silence timeout 조정
-            //   - EndSilence: phrase 종료 판단 침묵 길이 (기존 1500ms → 5000ms 로 대폭 연장)
-            //   - InitialSilence: 시작 전 침묵 허용 (default 5000ms 유지)
-            speechConfig.setProperty(sdk.PropertyId.SpeechServiceConnection_EndSilenceTimeoutMs, '5000');
-            speechConfig.setProperty(sdk.PropertyId.SpeechServiceConnection_InitialSilenceTimeoutMs, '5000');
-
-            recognizer = new sdk.SpeechRecognizer(speechConfig, audioConfig);
-
-            recognizer.recognized = (_s, e) => {
-                if (e?.result?.reason === sdk.ResultReason.RecognizedSpeech) {
-                    const text = e.result.text || '';
-                    if (text) transcripts.push(text);
-                }
-            };
-            recognizer.canceled = (_s, e) => {
-                const errCode = e?.errorCode;
-                const errDetails = e?.errorDetails || '';
-                // EndOfStream 은 정상 종료 (audio 파일 끝). NoError 도 정상.
-                if (errCode && errCode !== sdk.CancellationErrorCode.NoError) {
-                    console.warn(`[Azure STT canceled] code=${errCode} details=${errDetails}`);
-                }
-                // canceled 이후 sessionStopped 이 자연스럽게 와서 finish 처리
-            };
-            recognizer.sessionStopped = (_s, _e) => {
-                finish(null, {
-                    transcript: transcripts.join(' ').trim(),
-                    durationMs: 0,
-                });
-            };
-
-            // 안전장치: 60초 후에도 sessionStopped 안 오면 강제 종료
-            timeoutHandle = setTimeout(() => {
-                console.warn('[Azure STT] timeout 60s — forcing finish');
-                finish(null, { transcript: transcripts.join(' ').trim(), durationMs: 0, reason: 'Timeout' });
-            }, 60000);
-
-            recognizer.startContinuousRecognitionAsync(
-                () => { /* started */ },
-                (err) => finish(new Error(`STT start failed: ${err}`)),
-            );
-        } catch (e) {
-            finish(e);
-        }
-    });
-}
+// 받아쓰기 표·함수는 발음 평가(routes/analyze.js)와 같이 쓰려고 utils/azureStt.js 로 옮겼다(동작 동일).
+const { STT_LOCALE: azureLangMap, recognizeFromWav } = require('../utils/azureStt');
 
 router.post('/api/converse-stt', requireAuth, rateLimit('converse-stt', { perMinute: 30, perHour: 300 }), upload.single('audio'), async (req, res) => {
     const langCode = req.body?.langCode;
-    const azureKey = req.body?.byokAzureKey || AZURE_KEY;
-    const azureRegion = req.body?.byokAzureRegion || AZURE_REGION;
+    // 키·리전은 짝으로만 고른다(utils/azureCreds.js).
+    const creds = resolveAzureCreds(req.body?.byokAzureKey, req.body?.byokAzureRegion, AZURE_KEY, AZURE_REGION);
+    const azureKey = creds.key;
+    const azureRegion = creds.region;
 
     if (!req.file) return res.status(400).json({ error: 'Missing audio file' });
+    if (creds.error) {
+        try { fs.unlinkSync(req.file.path); } catch (e) { /* noop */ }
+        return res.status(400).json({ error: creds.error });
+    }
     if (!langCode) {
         try { fs.unlinkSync(req.file.path); } catch (e) { /* noop */ }
         return res.status(400).json({ error: 'Missing langCode' });
@@ -525,29 +493,49 @@ router.post('/api/converse-stt', requireAuth, rateLimit('converse-stt', { perMin
 //   요청: { rawSttText, history, scenarioMeta, targetLang, sourceLang, difficulty, speechStyle }
 //   응답: { intentText, intentWasCorrected, intentTranslation, aiReply: {...} }
 // ─────────────────────────────────────────────────────────────────────────
-router.post('/api/converse-reply', requireAuth, rateLimit('converse-reply', { perMinute: 20, perHour: 200 }), async (req, res) => {
-    const {
-        rawSttText, history, scenarioMeta,
-        targetLang, sourceLang, difficulty, speechStyle,
-        establishedFacts,
-        byokGeminiKey,
-    } = req.body || {};
-    if (!rawSttText || !targetLang || !sourceLang) {
-        return res.status(400).json({ error: 'Missing rawSttText, targetLang, or sourceLang' });
-    }
-    if (rawSttText.length > 1000) {
-        return res.status(413).json({ error: 'Utterance too long (max 1000 chars)' });
-    }
-    const geminiKey = byokGeminiKey || GEMINI_API_KEY;
-    if (!geminiKey) return res.status(500).json({ error: 'Gemini API key not configured' });
+// ── "답 먼저" 경로 (2026-12-19) ────────────────────────────────────────────
+// 새 앱이 mode:'split' 을 보낼 때만 탄다. 옛 앱의 요청은 legacyReply 그대로다.
+// FREETALK_SPLIT=off 로 두면 새 앱의 요청도 모두 옛 경로로 간다(비상 되돌리기 — 서버 재시작만 하면 된다).
+function splitEnabled() {
+    return process.env.FREETALK_SPLIT !== 'off';
+}
+const CONVERSE_COACH_WAIT_MS = Number(process.env.CONVERSE_COACH_WAIT_MS || 25000);
+const pendingCoach = createStash();
+const str = (v) => (typeof v === 'string' ? v : '');
 
-    // B안(slot memory): 클라가 carry 한 누적 facts. 배열 아닌 입력은 [] 로 정규화.
-    const priorFacts = Array.isArray(establishedFacts)
-        ? establishedFacts.filter(f => typeof f === 'string' && f.trim())
-        : [];
+// 대화 시작 글에 이름·값 자리의 빈칸 표시가 남았는지 (화면에 보이는 칸만 본다).
+const START_NO_PLACEHOLDER_NOTE = `
 
+---
+FINAL CHECK before you answer: no placeholder marks anywhere — never 〇〇, ○○, XX, ___, [name], [friend's name] or the like. You do not know the learner's real name, so do not address the learner by name. If a character, place or thing needs a name, invent a concrete, common, realistic one.`;
+const PLACEHOLDER_RE = /[〇○◯]{2,}|[×✕]{2,}|_{3,}|\bX{2,}\b|\[[^\]\n]{1,40}\]|［[^］\n]{1,40}］/;
+function startHasPlaceholder(p) {
+    if (!p || typeof p !== 'object') return false;
+    const texts = [p.intro?.text, p.firstUserTurn?.sentence, p.firstUserTurn?.translation, p.firstAiReply?.sentence, p.firstAiReply?.translation];
+    return texts.some((t) => typeof t === 'string' && PLACEHOLDER_RE.test(t));
+}
+
+// 문장부호·대소문자·띄어쓰기를 빼고 같은 말인지.
+function sameWords(a, b) {
+    const norm = (s) => String(s || '').normalize('NFKC').toLowerCase().replace(/[\p{P}\p{S}\s]+/gu, '');
+    return norm(a) === norm(b);
+}
+// 고친 문장이, 들린 문장에 없던 "배우는 언어 밖의 글자"를 새로 넣었는지 (한글 ↔ 가나만 본다).
+function introducesForeignScript(raw, fixed, targetLang) {
+    const lang = String(targetLang || '').toLowerCase();
+    const has = (re, s) => re.test(String(s || ''));
+    const HANGUL = /[\uAC00-\uD7A3\u3131-\u318E]/;
+    const KANA = /[\u3040-\u30FF]/;
+    if (!lang.startsWith('ko') && has(HANGUL, fixed) && !has(HANGUL, raw)) return true;
+    if (!lang.startsWith('ja') && has(KANA, fixed) && !has(KANA, raw)) return true;
+    return false;
+}
+
+// 옛 경로: 한 번의 호출로 말 고치기 + 답 + 코칭.
+//   옛 앱의 요청, 그리고 새 경로가 쓸 수 있는 답을 못 냈을 때의 대비로 쓴다.
+async function legacyReply({ rawSttText, history, scenarioMeta, targetLang, sourceLang, difficulty, speechStyle, priorFacts, geminiKey }) {
     const prompt = buildReplyPrompt({
-        rawSttText, history: history || [], scenarioMeta: scenarioMeta || {},
+        rawSttText, history, scenarioMeta,
         targetLang, sourceLang, difficulty, speechStyle,
         establishedFacts: priorFacts,
     });
@@ -560,7 +548,7 @@ router.post('/api/converse-reply', requireAuth, rateLimit('converse-reply', { pe
         label: 'ConverseReply',
     });
     if (result.error) {
-        return res.status(result.status).json({ error: result.userMsg || 'Failed to generate reply' });
+        return { status: result.status, body: { error: result.userMsg || 'Failed to generate reply' } };
     }
     try {
         const parsed = result.parsed;
@@ -576,11 +564,176 @@ router.post('/api/converse-reply', requireAuth, rateLimit('converse-reply', { pe
         if (parsed?.aiReply) {
             parsed.aiReply.establishedFacts = mergeEstablishedFacts(priorFacts, parsed.aiReply.establishedFacts);
         }
-        res.json(parsed);
+        return { status: 200, body: parsed };
     } catch (e) {
         console.error('[ConverseReply] Unexpected:', e.message);
-        res.status(500).json({ error: 'Failed to generate reply' });
+        return { status: 500, body: { error: 'Failed to generate reply' } };
     }
+}
+
+// 새 경로: 상대역의 답만 먼저 만들어 돌려주고, 말 고치기·코칭은 동시에 시작해 뒤에서 끝낸다.
+//   응답 모양은 옛 경로와 같다(앱이 같은 코드로 받는다). 다만 코칭 칸은 비어 있고 coachToken 이 붙는다 —
+//   앱은 그 표로 /api/converse-coach 에서 코칭을 가져와 내 말풍선에 채운다.
+async function splitReply(args, { uid, turnIndex, turnLimit }) {
+    const { rawSttText, history, scenarioMeta, targetLang, sourceLang, difficulty, speechStyle, priorFacts, geminiKey } = args;
+    const started = Date.now();
+
+    // 코칭은 뒤에서 끝난다. 프롬프트 만들기·호출 어디서 틀어져도 대화(답)는 막지 않는다 → 전부 이 약속 안에서 처리.
+    const coachPromise = Promise.resolve().then(() => callGeminiJson(
+        buildCoachPrompt({ rawSttText, history, scenarioMeta, targetLang, sourceLang, difficulty }),
+        geminiKey,
+        {
+            genConfig: { temperature: 0.7, topK: 40, topP: 0.95, responseMimeType: 'application/json' },
+            validate: (p) => typeof p?.intentText === 'string' && p.intentText.trim().length > 0 && typeof p?.userCoachingTip === 'string',
+            label: 'ConverseCoach',
+        },
+    )).then((r) => {
+        console.log(`[ConverseCoach] ${r.error ? `failed(${r.status})` : 'ok'} ${Date.now() - started}ms`);
+        if (r.error) return null;
+        const p = r.parsed;
+        let intentText = stripAnnotations(p.intentText, targetLang);
+        // 고친 문장에 배우는 언어가 쓰지 않는 글자(한글·가나)가 새로 끼어들었으면 고친 것을 버리고 들린 그대로 둔다.
+        //   (진짜 모델 시험 2026-12-20: 일본어 "あ、傘…" 를 "아, 傘…" 로 돌려준 사례)
+        if (introducesForeignScript(rawSttText, intentText, targetLang)) intentText = rawSttText;
+        // 앞 턴의 코칭을 글자 그대로 되풀이한 것은 보여 주지 않는다(틀린 조언이 두 번 나가는 것보다 비우는 쪽이 낫다).
+        let tip = str(p.userCoachingTip);
+        let narration = str(p.userCoachingNarration);
+        if (tip && history.some((h) => h && h.role !== 'ai' && typeof h.coachingTip === 'string' && sameWords(h.coachingTip, tip))) {
+            console.warn('[ConverseCoach] same tip as an earlier turn → dropped');
+            tip = '';
+            narration = '';
+        }
+        return {
+            intentText,
+            // "고침" 표시는 실제 낱말이 달라졌을 때만 — 문장부호·대소문자·띄어쓰기만 바뀐 것은 고친 것이 아니다.
+            intentWasCorrected: p.intentWasCorrected === true && sameWords(rawSttText, intentText) === false,
+            intentTranslation: str(p.intentTranslation),
+            userCoachingTip: tip,
+            userCoachingNarration: narration,
+        };
+    }).catch((e) => {
+        console.warn('[ConverseCoach] failed:', e?.message || e);
+        return null;
+    });
+
+    // 새 경로에서만 쓰는 부분이 예외를 던져도 대화가 끊기지 않게, 아래 "옛 방식으로 한 번 더"로 넘긴다.
+    let persona = { key: '?' };
+    let replyPrompt = '';
+    let result;
+    let sentence = '';
+    try {
+        persona = resolvePersona(scenarioMeta.persona, `${scenarioMeta.scene_summary_en || ''}|${scenarioMeta.responder_role || ''}`);
+        const promptArgs = {
+            rawSttText, history, scenarioMeta,
+            targetLang, sourceLang, difficulty, speechStyle,
+            establishedFacts: priorFacts,
+            persona, turnIndex, turnLimit,
+        };
+        const callOpts = {
+            genConfig: { temperature: 1.0, topK: 40, topP: 0.95, responseMimeType: 'application/json' },
+            validate: (p) => typeof p?.sentence === 'string' && p.sentence.trim().length > 0,
+            label: 'ConverseReplyFast',
+        };
+        replyPrompt = buildFastReplyPrompt(promptArgs);
+        result = await callGeminiJson(replyPrompt, geminiKey, callOpts);
+        sentence = result.error ? '' : stripAnnotations(result.parsed.sentence, targetLang);
+        // 상대역이 앞에서 한 말을 글자 그대로 또 했으면 한 번만 다시 만든다(진짜 모델 시험 2026-12-20 에서 본 사례).
+        const saidBefore = (s) => history.some((h) => h && h.role === 'ai' && sameWords(h.text, s));
+        if (!result.error && sentence && saidBefore(sentence)) {
+            console.warn('[ConverseReply] split reply repeated an earlier line → one more try');
+            const retry = await callGeminiJson(buildFastReplyPrompt({ ...promptArgs, avoidLine: sentence }), geminiKey, callOpts);
+            const again = retry.error ? '' : stripAnnotations(retry.parsed.sentence, targetLang);
+            if (again && String(again).trim() && !saidBefore(again)) { result = retry; sentence = again; }
+        }
+    } catch (e) {
+        result = { error: e?.message || 'split reply threw', status: 500 };
+    }
+    if (result.error || !sentence || !String(sentence).trim()) {
+        // AI 서버가 바쁜 것(503/429)은 옛 프롬프트로 다시 해도 같다 → 그대로 알린다.
+        if (result.error && (result.status === 503 || result.status === 429)) {
+            return { status: result.status, body: { error: result.userMsg || 'Failed to generate reply' } };
+        }
+        // 새 프롬프트가 쓸 수 있는 답을 못 냈다 → 옛 방식으로 한 번 더(코칭까지 한 번에 받는다).
+        console.warn(`[ConverseReply] split reply unusable (${result.error ? `${result.status}: ${result.error}` : 'empty sentence'}) → legacy`);
+        return legacyReply(args);
+    }
+    const p = result.parsed;
+    const aiReply = {
+        selected_emotion: str(p.selected_emotion),
+        interaction_type: '',
+        sentence,
+        translation: str(p.translation),
+        pronunciation: str(p.pronunciation),
+        scene_hint: str(p.scene_hint),
+        learning_tip: str(p.learning_tip),
+        establishedFacts: mergeEstablishedFacts(priorFacts, p.establishedFacts),
+    };
+    console.log(`[ConverseReply] split ok ${Date.now() - started}ms model=${result.modelUsed} attempts=${result.attempts} turn=${turnIndex ?? '?'}/${turnLimit ?? '?'} persona=${persona.key} promptChars=${replyPrompt.length}`);
+    return {
+        status: 200,
+        body: {
+            // 말 고치기 결과는 코칭과 같이 뒤에 온다 — 그때까지는 들린 그대로 둔다.
+            intentText: rawSttText,
+            intentWasCorrected: false,
+            intentTranslation: '',
+            userCoachingTip: '',
+            userCoachingNarration: '',
+            aiReply,
+            coachToken: pendingCoach.put(uid, coachPromise),
+            replyMode: 'split',
+        },
+    };
+}
+
+router.post('/api/converse-reply', requireAuth, rateLimit('converse-reply', { perMinute: 20, perHour: 200 }), async (req, res) => {
+    const {
+        rawSttText, history, scenarioMeta,
+        targetLang, sourceLang, difficulty, speechStyle,
+        establishedFacts,
+        byokGeminiKey,
+        mode, turnIndex, turnLimit,
+    } = req.body || {};
+    if (!rawSttText || !targetLang || !sourceLang) {
+        return res.status(400).json({ error: 'Missing rawSttText, targetLang, or sourceLang' });
+    }
+    if (typeof rawSttText !== 'string') {
+        return res.status(400).json({ error: 'rawSttText must be a string' });
+    }
+    if (rawSttText.length > 1000) {
+        return res.status(413).json({ error: 'Utterance too long (max 1000 chars)' });
+    }
+    const geminiKey = byokGeminiKey || GEMINI_API_KEY;
+    if (!geminiKey) return res.status(500).json({ error: 'Gemini API key not configured' });
+
+    // B안(slot memory): 클라가 carry 한 누적 facts. 배열 아닌 입력은 [] 로 정규화.
+    const priorFacts = Array.isArray(establishedFacts)
+        ? establishedFacts.filter(f => typeof f === 'string' && f.trim())
+        : [];
+
+    const args = {
+        rawSttText, history: sanitizeHistory(history), scenarioMeta: isPlainObject(scenarioMeta) ? scenarioMeta : {},
+        targetLang, sourceLang, difficulty, speechStyle,
+        priorFacts, geminiKey,
+    };
+    const out = (mode === 'split' && splitEnabled())
+        ? await splitReply(args, { uid: req.uid, turnIndex, turnLimit })
+        : await legacyReply(args);
+    res.status(out.status).json(out.body);
+});
+
+// ─────────────────────────────────────────────────────────────────────────
+// POST /api/converse-coach
+//   "답 먼저" 경로에서 뒤에 끝나는 말 고치기·코칭을 찾아간다.
+//   요청: { token }  (converse-reply 응답의 coachToken)
+//   응답: { ready: true, intentText, intentWasCorrected, intentTranslation, userCoachingTip, userCoachingNarration }
+//         { ready: false }  — 코칭을 못 만들었거나 아직 안 끝남(앱은 들린 그대로 둔다)
+// ─────────────────────────────────────────────────────────────────────────
+router.post('/api/converse-coach', requireAuth, rateLimit('converse-coach', { perMinute: 30, perHour: 300 }), async (req, res) => {
+    const pending = pendingCoach.get(req.body?.token, req.uid);
+    if (!pending) return res.status(404).json({ error: 'coach_not_found' });
+    const coach = await pendingCoach.wait(pending, CONVERSE_COACH_WAIT_MS, null);
+    if (!coach) return res.json({ ready: false });
+    res.json({ ready: true, ...coach });
 });
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -594,7 +747,8 @@ router.post('/api/converse-summarize', requireAuth, rateLimit('converse-summariz
         targetLang, sourceLang, difficulty,
         byokGeminiKey,
     } = req.body || {};
-    if (!Array.isArray(history) || history.length === 0) {
+    const cleanHistory = sanitizeHistory(history);
+    if (cleanHistory.length === 0) {
         return res.status(400).json({ error: 'Missing or empty history' });
     }
     if (!targetLang || !sourceLang) {
@@ -604,7 +758,7 @@ router.post('/api/converse-summarize', requireAuth, rateLimit('converse-summariz
     if (!geminiKey) return res.status(500).json({ error: 'Gemini API key not configured' });
 
     const prompt = buildSummarizePrompt({
-        history, scenarioMeta: scenarioMeta || {},
+        history: cleanHistory, scenarioMeta: isPlainObject(scenarioMeta) ? scenarioMeta : {},
         targetLang, sourceLang, difficulty,
     });
 
