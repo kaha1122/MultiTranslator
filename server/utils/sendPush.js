@@ -131,6 +131,43 @@ function renderMessageForUser(type, userData) {
     return tpl[lang] || tpl['en'];
 }
 
+
+// ── PronunFit 마케팅 푸시 주간 상한(2026-12-21 대표 승인) ─────────────────────────────
+// 배경: GA4 28일(11-23~12-20) 안드로이드 기준 27명에게 364건(1인 약 13건), 열기 2.2%·지움 57%.
+//   복귀(D1~D6)·Streak 위험(22시)·Streak 리마인더(13시)가 서로 모르고 각자 발송하던 구조.
+// 규칙: 이 세 종류를 합쳐 1인당 최근 7일 PF_PUSH_WEEKLY_CAP건(기본 3)까지, 그리고 직전 발송과
+//   PF_PUSH_MIN_GAP_HOURS시간(기본 20) 이상 간격 — 하루에 두 건 몰려 주초에 상한을 다 쓰는 것 방지.
+//   구독·결제 알림(sendSubscriptionPush)은 대상 아님. 0으로 두면 각 규칙 끔(env만 바꾸면 즉시 원복).
+// 기록: users/{uid}.pfPushLog = 최근 발송 시각(ms) 배열(7일 지난 것은 기록 시 정리).
+const PF_PUSH_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+function envInt(name, def) {
+    const v = parseInt(process.env[name] ?? '', 10);
+    return Number.isFinite(v) && v >= 0 ? v : def;
+}
+function pfPushCap() { return envInt('PF_PUSH_WEEKLY_CAP', 3); }
+function pfPushMinGapMs() { return envInt('PF_PUSH_MIN_GAP_HOURS', 20) * 60 * 60 * 1000; }
+
+// 보낼 수 있는지 판정 — { reason: 'weekly-cap'|'min-gap'|null, recent: number[] }
+function checkPushBudget(userData, nowMs = Date.now()) {
+    const log = Array.isArray(userData?.pfPushLog) ? userData.pfPushLog : [];
+    const recent = log.map(Number).filter((t) => Number.isFinite(t) && nowMs - t < PF_PUSH_WINDOW_MS && t <= nowMs);
+    const cap = pfPushCap();
+    if (cap > 0 && recent.length >= cap) return { reason: 'weekly-cap', recent };
+    const gap = pfPushMinGapMs();
+    if (gap > 0 && recent.length && nowMs - Math.max(...recent) < gap) return { reason: 'min-gap', recent };
+    return { reason: null, recent };
+}
+
+// 실제 도달(성공 1건 이상) 후 기록 — 실패해도 발송 결과에는 영향 없음
+async function recordPushSent(uid, recent, nowMs = Date.now()) {
+    if (pfPushCap() === 0 && pfPushMinGapMs() === 0) return; // 규칙 꺼짐 — 기록도 생략
+    try {
+        await adminDb.collection('users').doc(uid).update({ pfPushLog: [...recent, nowMs].slice(-20) });
+    } catch (e) {
+        console.warn('[PushBudget] record failed:', uid, e.message);
+    }
+}
+
 /**
  * 특정 유저에게 구독 이벤트 푸시 전송
  * @param {string} uid — Firestore users 문서 ID
@@ -215,6 +252,10 @@ async function sendReengagementPush(uid, { doc, type, window, dryRun = false } =
         const tokens = Array.isArray(data.fcmTokens) ? data.fcmTokens.filter(Boolean) : [];
         if (tokens.length === 0) return { ok: false, reason: 'no-tokens' };
 
+        // 주간 상한·최소 간격(2026-12-21) — dryRun에도 같은 판정을 보여 준다. capped=true는 실패가 아니라 skip.
+        const budget = checkPushBudget(data);
+        if (budget.reason) return { ok: false, reason: budget.reason, capped: true };
+
         const msg = renderMessageForUser(type, data);
         if (!msg) return { ok: false, reason: 'unknown-type' };
 
@@ -257,6 +298,7 @@ async function sendReengagementPush(uid, { doc, type, window, dryRun = false } =
             console.log(`[Reengagement] ${uid} — cleaned ${staleTokens.length} stale tokens`);
         }
 
+        if (response.successCount > 0) await recordPushSent(uid, budget.recent);
         console.log(`[Reengagement] ${uid} ← ${type}/${window}: sent=${response.successCount}, failed=${response.failureCount}`);
         return { ok: true, sent: response.successCount, failed: response.failureCount };
     } catch (e) {
@@ -290,6 +332,10 @@ async function sendStreakRiskPush(uid, { doc, streakCurrent, dryRun = false } = 
 
         const tokens = Array.isArray(data.fcmTokens) ? data.fcmTokens.filter(Boolean) : [];
         if (tokens.length === 0) return { ok: false, reason: 'no-tokens' };
+
+        // 주간 상한·최소 간격(2026-12-21) — dryRun에도 같은 판정을 보여 준다. capped=true는 실패가 아니라 skip.
+        const budget = checkPushBudget(data);
+        if (budget.reason) return { ok: false, reason: budget.reason, capped: true };
 
         const tpl = PUSH_MESSAGES['streak_risk'];
         const lang = pickLangForUser(data);
@@ -339,6 +385,7 @@ async function sendStreakRiskPush(uid, { doc, streakCurrent, dryRun = false } = 
             console.log(`[StreakRisk] ${uid} — cleaned ${staleTokens.length} stale tokens`);
         }
 
+        if (response.successCount > 0) await recordPushSent(uid, budget.recent);
         console.log(`[StreakRisk] ${uid} ← streak=${n}: sent=${response.successCount}, failed=${response.failureCount}`);
         return { ok: true, sent: response.successCount, failed: response.failureCount };
     } catch (e) {
@@ -372,6 +419,10 @@ async function sendStreakReminderPush(uid, { doc, streakCurrent, now, dryRun = f
 
         const tokens = Array.isArray(data.fcmTokens) ? data.fcmTokens.filter(Boolean) : [];
         if (tokens.length === 0) return { ok: false, reason: 'no-tokens' };
+
+        // 주간 상한·최소 간격(2026-12-21) — dryRun에도 같은 판정을 보여 준다. capped=true는 실패가 아니라 skip.
+        const budget = checkPushBudget(data);
+        if (budget.reason) return { ok: false, reason: budget.reason, capped: true };
 
         const lang = pickLangForUser(data);
         const n = Number.isFinite(streakCurrent) ? Math.floor(streakCurrent) : (data.streakCurrent || 0);
@@ -417,6 +468,7 @@ async function sendStreakReminderPush(uid, { doc, streakCurrent, now, dryRun = f
             console.log(`[StreakReminder] ${uid} — cleaned ${staleTokens.length} stale tokens`);
         }
 
+        if (response.successCount > 0) await recordPushSent(uid, budget.recent);
         console.log(`[StreakReminder] ${uid} ← bucket=${msg.bucket}/streak=${n}: sent=${response.successCount}, failed=${response.failureCount}`);
         return { ok: true, sent: response.successCount, failed: response.failureCount, bucket: msg.bucket };
     } catch (e) {
@@ -425,4 +477,4 @@ async function sendStreakReminderPush(uid, { doc, streakCurrent, now, dryRun = f
     }
 }
 
-module.exports = { sendSubscriptionPush, sendReengagementPush, sendStreakRiskPush, sendStreakReminderPush };
+module.exports = { sendSubscriptionPush, sendReengagementPush, sendStreakRiskPush, sendStreakReminderPush, checkPushBudget };

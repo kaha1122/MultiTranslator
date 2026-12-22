@@ -177,7 +177,7 @@ async function processWindow(windowName, country, now, opts) {
             // d2At 마킹 안 함 — 다음 cron에서 no-tokens skip으로 자연 정리됨
             skipReasons['fcm-all-invalid'] = (skipReasons['fcm-all-invalid'] || 0) + 1;
         } else {
-            failedSend += 1;
+            if (!result.capped) failedSend += 1; // 주간 상한·간격(weekly-cap/min-gap)은 실패가 아니라 skip
             skipReasons[result.reason || 'send-failed'] = (skipReasons[result.reason || 'send-failed'] || 0) + 1;
         }
     }
@@ -281,7 +281,7 @@ async function processNoGeoCountry(windowName, now, opts) {
         } else if (result.ok && result.sent === 0) {
             skipReasons['fcm-all-invalid'] = (skipReasons['fcm-all-invalid'] || 0) + 1;
         } else {
-            failedSend += 1;
+            if (!result.capped) failedSend += 1; // 주간 상한·간격(weekly-cap/min-gap)은 실패가 아니라 skip
             skipReasons[result.reason || 'send-failed'] = (skipReasons[result.reason || 'send-failed'] || 0) + 1;
         }
     }
@@ -439,7 +439,7 @@ async function processStreakRiskForCountry(country, now, opts) {
         } else if (result.ok && result.sent === 0) {
             skipReasons['fcm-all-invalid'] = (skipReasons['fcm-all-invalid'] || 0) + 1;
         } else {
-            failedSend += 1;
+            if (!result.capped) failedSend += 1; // 주간 상한·간격(weekly-cap/min-gap)은 실패가 아니라 skip
             skipReasons[result.reason || 'send-failed'] = (skipReasons[result.reason || 'send-failed'] || 0) + 1;
         }
     }
@@ -548,7 +548,7 @@ async function processStreakReminderForCountry(country, now, opts) {
         } else if (result.ok && result.sent === 0) {
             skipReasons['fcm-all-invalid'] = (skipReasons['fcm-all-invalid'] || 0) + 1;
         } else {
-            failedSend += 1;
+            if (!result.capped) failedSend += 1; // 주간 상한·간격(weekly-cap/min-gap)은 실패가 아니라 skip
             skipReasons[result.reason || 'send-failed'] = (skipReasons[result.reason || 'send-failed'] || 0) + 1;
         }
     }

@@ -10,7 +10,8 @@
     "dreply_like": "{name} liked your reply.",
     "review_like": "{name} liked your rating.",
     "lounge_reply": "{name} replied to your message in the Lounge.",
-    "sogam_new": "{name} left a review of {title}."
+    "sogam_new": "{name} left a review of {title}.",
+    "sogam_new_b": "Watching {title}? A new review just came in 👀"
   },
   "ko": {
     "post_like": "{name}님이 회원님의 리뷰를 좋아합니다.",
@@ -23,7 +24,8 @@
     "dreply_like": "{name}님이 회원님의 답글을 좋아합니다.",
     "review_like": "{name}님이 회원님의 평가를 좋아합니다.",
     "lounge_reply": "{name}님이 라운지에서 회원님의 글에 답글을 남겼어요.",
-    "sogam_new": "{name}님이 「{title}」의 리뷰를 남기셨습니다."
+    "sogam_new": "{name}님이 「{title}」의 리뷰를 남기셨습니다.",
+    "sogam_new_b": "「{title}」 보고 계세요? 방금 새 리뷰가 올라왔어요 👀"
   },
   "id": {
     "post_like": "{name} menyukai ulasan Anda.",
@@ -36,7 +38,8 @@
     "dreply_like": "{name} menyukai balasan Anda.",
     "review_like": "{name} menyukai penilaian Anda.",
     "lounge_reply": "{name} membalas pesan Anda di Lounge.",
-    "sogam_new": "{name} meninggalkan ulasan tentang {title}."
+    "sogam_new": "{name} meninggalkan ulasan tentang {title}.",
+    "sogam_new_b": "Lagi nonton {title}? Ada ulasan baru nih 👀"
   },
   "es": {
     "post_like": "A {name} le gustó tu reseña.",
@@ -49,7 +52,8 @@
     "dreply_like": "A {name} le gustó tu respuesta.",
     "review_like": "A {name} le gustó tu valoración.",
     "lounge_reply": "{name} respondió a tu mensaje en el Lounge.",
-    "sogam_new": "{name} dejó una reseña de {title}."
+    "sogam_new": "{name} dejó una reseña de {title}.",
+    "sogam_new_b": "¿Estás viendo {title}? Acaba de llegar una reseña nueva 👀"
   },
   "ja": {
     "post_like": "{name}さんがあなたのレビューにいいねしました。",
@@ -62,7 +66,8 @@
     "dreply_like": "{name}さんがあなたの返信にいいねしました。",
     "review_like": "{name}さんがあなたの評価にいいねしました。",
     "lounge_reply": "{name}さんがラウンジであなたの投稿に返信しました。",
-    "sogam_new": "{name}さんが『{title}』のレビューを残しました。"
+    "sogam_new": "{name}さんが『{title}』のレビューを残しました。",
+    "sogam_new_b": "『{title}』見てますか？新しいレビューが届きました 👀"
   },
   "zh-CN": {
     "post_like": "{name} 赞了你的评论。",
@@ -75,7 +80,8 @@
     "dreply_like": "{name} 赞了你的回复。",
     "review_like": "{name} 赞了你的评分。",
     "lounge_reply": "{name} 在休息室回复了你的留言。",
-    "sogam_new": "{name} 留下了《{title}》的评论。"
+    "sogam_new": "{name} 留下了《{title}》的评论。",
+    "sogam_new_b": "在看《{title}》吗？刚有一条新评论 👀"
   },
   "vi": {
     "post_like": "{name} đã thích bài đánh giá của bạn.",
@@ -88,7 +94,8 @@
     "dreply_like": "{name} đã thích phản hồi của bạn.",
     "review_like": "{name} đã thích lượt đánh giá của bạn.",
     "lounge_reply": "{name} đã trả lời tin nhắn của bạn trong Lounge.",
-    "sogam_new": "{name} đã để lại bài đánh giá về {title}."
+    "sogam_new": "{name} đã để lại bài đánh giá về {title}.",
+    "sogam_new_b": "Bạn đang xem {title}? Vừa có bài đánh giá mới 👀"
   },
   "fr": {
     "post_like": "{name} a aimé votre critique.",
@@ -101,7 +108,8 @@
     "dreply_like": "{name} a aimé votre réponse.",
     "review_like": "{name} a aimé votre note.",
     "lounge_reply": "{name} a répondu à votre message dans le Lounge.",
-    "sogam_new": "{name} a laissé un avis sur {title}."
+    "sogam_new": "{name} a laissé un avis sur {title}.",
+    "sogam_new_b": "Vous regardez {title} ? Un nouvel avis vient d’arriver 👀"
   },
   "de": {
     "post_like": "{name} gefällt deine Rezension.",
@@ -114,7 +122,8 @@
     "dreply_like": "{name} gefällt deine Antwort.",
     "review_like": "{name} gefällt deine Bewertung.",
     "lounge_reply": "{name} hat in der Lounge auf deinen Beitrag geantwortet.",
-    "sogam_new": "{name} hat eine Rezension zu {title} hinterlassen."
+    "sogam_new": "{name} hat eine Rezension zu {title} hinterlassen.",
+    "sogam_new_b": "Schaust du {title}? Gerade ist eine neue Rezension da 👀"
   },
   "ru": {
     "post_like": "{name} оценил(а) вашу рецензию.",
@@ -127,7 +136,8 @@
     "dreply_like": "{name} оценил(а) ваш ответ.",
     "review_like": "{name} оценил(а) вашу оценку.",
     "lounge_reply": "{name} ответил(а) на ваше сообщение в Лаунже.",
-    "sogam_new": "{name} оставил(а) отзыв о «{title}»."
+    "sogam_new": "{name} оставил(а) отзыв о «{title}».",
+    "sogam_new_b": "Смотрите «{title}»? Только что появился новый отзыв 👀"
   },
   "pt-BR": {
     "post_like": "{name} curtiu sua crítica.",
@@ -140,7 +150,8 @@
     "dreply_like": "{name} curtiu sua resposta.",
     "review_like": "{name} curtiu sua avaliação.",
     "lounge_reply": "{name} respondeu à sua mensagem no Lounge.",
-    "sogam_new": "{name} deixou uma resenha de {title}."
+    "sogam_new": "{name} deixou uma resenha de {title}.",
+    "sogam_new_b": "Está assistindo {title}? Acabou de chegar uma resenha nova 👀"
   },
   "ar": {
     "post_like": "أُعجب {name} بمراجعتك.",
@@ -153,7 +164,8 @@
     "dreply_like": "أُعجب {name} بردّك.",
     "review_like": "أُعجب {name} بتقييمك.",
     "lounge_reply": "ردّ {name} على رسالتك في اللاونج.",
-    "sogam_new": "ترك {name} مراجعة لـ {title}."
+    "sogam_new": "ترك {name} مراجعة لـ {title}.",
+    "sogam_new_b": "هل تشاهد {title}؟ وصلت مراجعة جديدة الآن 👀"
   },
   "it": {
     "post_like": "A {name} piace la tua recensione.",
@@ -166,7 +178,8 @@
     "dreply_like": "A {name} piace la tua risposta.",
     "review_like": "A {name} piace il tuo voto.",
     "lounge_reply": "{name} ha risposto al tuo messaggio nella Lounge.",
-    "sogam_new": "{name} ha lasciato una recensione di {title}."
+    "sogam_new": "{name} ha lasciato una recensione di {title}.",
+    "sogam_new_b": "Stai guardando {title}? È appena arrivata una nuova recensione 👀"
   },
   "th": {
     "post_like": "{name} ถูกใจรีวิวของคุณ",
@@ -179,6 +192,7 @@
     "dreply_like": "{name} ถูกใจการตอบกลับของคุณ",
     "review_like": "{name} ถูกใจคะแนนของคุณ",
     "lounge_reply": "{name} ตอบกลับข้อความของคุณในเลานจ์",
-    "sogam_new": "{name} เขียนรีวิวเรื่อง {title}"
+    "sogam_new": "{name} เขียนรีวิวเรื่อง {title}",
+    "sogam_new_b": "กำลังดู {title} อยู่ไหม? มีรีวิวใหม่เพิ่งมา 👀"
   }
 }
