@@ -1497,6 +1497,13 @@
     "replay": "Nghe lại",
     "typeInstead": "Nhập chữ",
     "listening": "Đang nghe…",
-    "speakNow": "Mời bạn nói…"
+    "speakNow": "Mời bạn nói…",
+    "practice": "Luyện nói theo",
+    "save": "Lưu vào Thư viện",
+    "savedShort": "Đã lưu",
+    "saved": "Đã lưu vào Thư viện.",
+    "alreadySaved": "Câu này đã có trong Thư viện.",
+    "saveFailed": "Không lưu được. Vui lòng chạm lại.",
+    "closePractice": "Đóng"
   }
 }

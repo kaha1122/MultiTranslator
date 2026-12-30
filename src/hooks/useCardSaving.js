@@ -1,7 +1,7 @@
 // 보관함에 카드 저장. (App.jsx 에서 옮김 — 2026-12-19)
 //   App 안에 있던 코드를 글자 그대로 옮긴 것이라 동작은 같다. App 의 값은 인자로 받고, App 이 쓰는 것만 돌려준다.
 import { db } from '../firebase/config';
-import { collection, addDoc, serverTimestamp, query, getDocs, where, updateDoc } from 'firebase/firestore';
+import { collection, addDoc, serverTimestamp, query, getDocs, where, updateDoc, doc } from 'firebase/firestore';
 import { getT } from '../utils/i18n';
 import { assignNextCardSerial } from '../utils/cardSerial';
 import { getLangName, getLangInfo } from '../config/languages';
@@ -97,6 +97,65 @@ export function useCardSaving({
     } else if (result.status === "duplicate") {
       setSavedLangCodes(prev => new Set([...prev, langCode]));
     }
+  };
+
+  // 통역에서 내가 한 말의 번역문(상대 언어 문장)을 보관함에 저장한다. 원문(내 말)도 함께 남긴다.
+  //   번역 탭 카드와 같은 모양(sourceType 'translation')이라 보관함에서 똑같이 보이고, origin 으로 통역에서 온 것만 구분한다.
+  //   반환: { status: 'success' | 'duplicate' | 'blocked' | 'error', id? }
+  const saveInterpreterCard = async ({ original, translated, fromLang, toLang, pronunciationScore = null }) => {
+    const u = user || await ensureAnonymousUser();
+    if (!u) { alert("Login required to use library."); return { status: 'error' }; }
+    try {
+      const dupQ = query(
+        collection(db, "savedCards"),
+        where("userId", "==", u.uid),
+        where("langCode", "==", toLang),
+        where("sourceText", "==", original)
+      );
+      const dupSnap = await getDocs(dupQ);
+      const active = dupSnap.docs.find(d => !d.data().isDeleted);
+      if (active) return { status: 'duplicate', id: active.id };
+    } catch (e) { console.error("Interpreter duplicate check failed:", e); }
+
+    if (!canSpendPoints(1, 'cardSave')) return { status: 'blocked' }; // 잔액<1 차단(중복 이후=신규 저장만)
+    try {
+      const serialNumber = await assignNextCardSerial(u.uid);
+      const docRef = await addDoc(collection(db, "savedCards"), {
+        userId: u.uid,
+        userEmail: u.email,
+        language: getLangName(toLang),
+        langCode: toLang,
+        sourceText: original,
+        sourceLang,
+        inputLang: fromLang,
+        inputType: 'S',
+        translatedText: translated,
+        sourceTranslation: original,
+        learningTip: [],
+        pronunciation: '',
+        pronunciationScore,
+        pronunciationAudioUrl: null,
+        geminiKeySource: byokGeminiKey ? 'byok' : 'app',
+        sourceType: 'translation',
+        origin: 'interpreter',
+        difficulty: 'basic',
+        serialNumber,
+        createdAt: serverTimestamp(),
+      });
+      incrementSavedCard();
+      incrementDailySave(); // 저장 포인트(무료 회원 1점)는 여기서 빠진다 — 다른 카드 저장과 같은 규칙
+      return { status: 'success', id: docRef.id };
+    } catch (error) {
+      console.error("Interpreter 카드 저장 오류:", error);
+      return { status: 'error' };
+    }
+  };
+
+  // 저장된 카드의 발음 점수를 고친다(통역 화면에서 저장한 뒤 다시 따라 말했을 때).
+  const updateCardScore = async (id, score) => {
+    if (!id || score == null) return;
+    try { await updateDoc(doc(db, "savedCards", id), { pronunciationScore: score }); }
+    catch (error) { console.error("Failed to update pronunciation score:", error); }
   };
 
   // 5. Video 탭 문장을 Library에 저장하는 함수 (다국어 지원)
@@ -462,6 +521,6 @@ export function useCardSaving({
 
   return {
     handleStarSave, saveVideoCard, saveSceneCard, savePassageCard, saveConversationMessage,
-    saveConversationSummaryPhrases, saveVocabCard,
+    saveConversationSummaryPhrases, saveVocabCard, saveInterpreterCard, updateCardScore,
   };
 }

@@ -1497,6 +1497,13 @@
     "replay": "もう一度聞く",
     "typeInstead": "文字で入力",
     "listening": "聞いています…",
-    "speakNow": "お話しください…"
+    "speakNow": "お話しください…",
+    "practice": "まねして話す",
+    "save": "ライブラリに保存",
+    "savedShort": "保存済み",
+    "saved": "ライブラリに保存しました。",
+    "alreadySaved": "この文はすでにライブラリにあります。",
+    "saveFailed": "保存できませんでした。もう一度押してください。",
+    "closePractice": "閉じる"
   }
 }

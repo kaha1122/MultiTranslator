@@ -10,7 +10,8 @@
 //             계속 도는 애니메이션은 쓰지 않는다.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Capacitor, registerPlugin } from '@capacitor/core';
-import { Mic, Square, Volume2, Keyboard, Trash2, Sparkles } from 'lucide-react';
+import { Mic, Square, Volume2, Keyboard, Trash2, Sparkles, Star, X } from 'lucide-react';
+import TranslationCard from './TranslationCard';
 import { useFreeTalkRecorder } from '../hooks/useFreeTalkRecorder';
 import { useLiveDictation, liveDictationSupported } from '../hooks/useLiveDictation';
 import { fetchWithTimeout, getAuthHeaders } from '../utils/authFetch';
@@ -27,6 +28,7 @@ const IDLE_END_MS = 60000;         // 아이폰: 말이 끝나고 이만큼 쉬�
 const SPEAK_MS_PER_CHAR = 200;     // 읽어 주는 데 걸릴 시간 어림(글자당) — 읽는 도중에 세션이 닫히지 않게 그만큼 더 기다린다
 const STOP_GUARD_MS = 800;         // 끝내기를 누른 직후 잠깐은 새 녹음을 받지 않는다(앞 녹음의 정리와 겹치지 않게)
 const LIVE_FLUSH_MS = 1500;        // [번역]을 누른 뒤 브라우저 음성 인식이 마지막 글자를 넘겨주기를 기다리는 한도
+const NO_TIPS = [];                // 통역 문장에는 학습 팁이 없다(늘 같은 배열을 넘겨 "분석 중" 문구가 뜨지 않게)
 export const INTERPRET_COST = 3;   // 번역 탭의 번역 한 번과 같은 값(무료 회원만 차감)
 
 const isLang = (code) => ALL_LANGUAGES.some((l) => l.code === code);
@@ -55,6 +57,10 @@ export default function InterpreterPanel(props) {
     const [liveSide, setLiveSide] = useState(null); // 브라우저 음성 인식으로 듣는 중인 쪽
     const [liveDenied, setLiveDenied] = useState(false);
     const [waitingTranslate, setWaitingTranslate] = useState(false); // [번역]을 눌렀고 마지막 글자를 기다리는 중
+    // 학습 연결: 내가 한 말의 번역문을 바로 따라 말해 보는 카드(한 번에 하나). 열려 있는 동안 통역 마이크는 쉰다.
+    const [practiceId, setPracticeId] = useState(null);
+    const practiceIdRef = useRef(null); practiceIdRef.current = practiceId;
+    const [savingId, setSavingId] = useState(null);
 
     const listEndRef = useRef(null);
     const stopTimerRef = useRef(null);
@@ -97,7 +103,9 @@ export default function InterpreterPanel(props) {
     const speak = useCallback((text, langCode) => {
         if (micBusyNow()) return; // 듣는 중·녹음을 여는 중에는 소리를 내지 않는다(소리가 섞이고, 세션 닫기 예약이 녹음을 무음으로 만들 수 있다)
         propsRef.current.onSpeak?.(text, langCode, undefined, { source: 'interpreter' });
-        scheduleIdleEnd(String(text || '').length * SPEAK_MS_PER_CHAR);
+        // 따라 말하기 카드가 열려 있으면 예약을 걸지 않는다 — 예약은 세션을 바로 재생 전용으로 바꿔 카드의 녹음을 무음으로 만들 수 있고,
+        //   카드의 녹음기는 끝날 때마다 스스로 닫기 예약을 건다.
+        if (!practiceIdRef.current) scheduleIdleEnd(String(text || '').length * SPEAK_MS_PER_CHAR);
     }, [scheduleIdleEnd]);
 
     // 입력창의 글을 번역하고 읽어 준다. 옛 함수 안에서도 불리므로 상태는 모두 ref 로 읽는다.
@@ -211,12 +219,20 @@ export default function InterpreterPanel(props) {
         }
     }, []);
 
+    // 따라 말하기 카드를 닫는다. 카드의 녹음기는 화면에서 사라져도 스스로 멈추지 않으므로,
+    //   앱이 뒤로 갈 때 쓰는 신호를 보내 녹음 중이면 먼저 멈추게 한 뒤 카드를 내린다.
+    const closePractice = useCallback(() => {
+        if (!practiceIdRef.current) return;
+        try { window.dispatchEvent(new Event('app-background')); } catch { /* noop */ }
+        setPracticeId(null);
+    }, []);
+
     // 통역 화면을 벗어나면(탭 이동·번역 모드로 전환) 마이크를 놓는다.
     const wasActiveRef = useRef(false);
     useEffect(() => {
-        if (!active && wasActiveRef.current) releaseMic();
+        if (!active && wasActiveRef.current) { closePractice(); releaseMic(); }
         wasActiveRef.current = active;
-    }, [active, releaseMic]);
+    }, [active, releaseMic, closePractice]);
     useEffect(() => () => { if (wasActiveRef.current) releaseMic(); }, [releaseMic]);
 
     // 앱이 뒤로 가면 브라우저 음성 인식도 버린다(녹음 쪽은 훅이 스스로 버린다).
@@ -279,7 +295,7 @@ export default function InterpreterPanel(props) {
         if (liveSide) { if (liveSide === side) live.stop(); return; }
         if (recOf(side).isRecording) { stopRecorder(side); return; }
         if (Date.now() < stopGuardUntilRef.current) return;
-        if (startingRef.current || busy || sameLang) return;
+        if (startingRef.current || busy || sameLang || practiceIdRef.current) return;
 
         setNotice('');
         setLiveDenied(false);
@@ -355,6 +371,47 @@ export default function InterpreterPanel(props) {
         doTranslate();
     };
 
+    // ── 학습 연결: 보관함 저장 · 따라 말하기 ──
+    const patchTurn = (id, patch) => setTurns((prev) => prev.map((x) => (x.id === id ? { ...x, ...patch } : x)));
+
+    // 내가 한 말의 번역문(상대 언어 문장)을 보관함에 저장한다. 원문도 함께 남는다.
+    const saveTurn = async (turn) => {
+        if (turn.savedId || savingId) return;
+        setSavingId(turn.id);
+        try {
+            const r = await propsRef.current.saveCard?.({
+                original: turn.original, translated: turn.translated,
+                fromLang: turn.fromLang, toLang: turn.toLang, pronunciationScore: turn.score ?? null,
+            });
+            if (r?.id) {
+                patchTurn(turn.id, { savedId: r.id });
+                if (r.status === 'duplicate' && turn.score != null) propsRef.current.updateCardScore?.(r.id, turn.score);
+                setNotice(propsRef.current.t(r.status === 'duplicate' ? 'interpreter.alreadySaved' : 'interpreter.saved'));
+            } else if (r?.status === 'error') {
+                setNotice(propsRef.current.t('interpreter.saveFailed'));
+            }
+        } finally {
+            setSavingId(null);
+        }
+    };
+
+    // 따라 말한 점수를 말풍선에 남기고, 이미 저장한 문장이면 보관함 카드의 점수도 고친다.
+    const onPracticeResult = (turnId, result) => {
+        const score = result?.pronunciationScore;
+        if (score == null) return;
+        const turn = turnsRef.current.find((x) => x.id === turnId);
+        if (!turn || turn.score === score) return;
+        patchTurn(turnId, { score });
+        if (turn.savedId) propsRef.current.updateCardScore?.(turn.savedId, score);
+    };
+
+    const openPractice = (turn) => {
+        if (busy || startingRef.current) return;
+        try { propsRef.current.onStopSpeak?.(); } catch { /* noop */ }
+        setNotice('');
+        setPracticeId(turn.id);
+    };
+
     const setLang = (side, code) => setLangs((prev) => ({ ...prev, [side]: code }));
 
     const langSelect = (side) => (
@@ -378,7 +435,7 @@ export default function InterpreterPanel(props) {
                     type="button"
                     className={`itp-mic ${on ? 'is-recording' : ''}`}
                     onClick={() => handleMic(side)}
-                    disabled={(!on && busy) || sameLang}
+                    disabled={(!on && busy) || sameLang || !!practiceId}
                     aria-label={`${info?.name || ''} — ${t(on ? 'interpreter.tapToStop' : 'interpreter.tapToSpeak')}`}
                 >
                     {on ? <Square size={26} /> : <Mic size={28} />}
@@ -433,7 +490,55 @@ export default function InterpreterPanel(props) {
                             >
                                 <Volume2 size={16} />
                             </button>
+                            {turn.side === 'me' && (
+                                <div className="itp-learn">
+                                    <button type="button" className="itp-learn-btn" onClick={() => openPractice(turn)} disabled={busy || practiceId === turn.id}>
+                                        <Mic size={14} /> {t('interpreter.practice')}
+                                        {turn.score != null && <strong className="itp-score">{Math.round(turn.score)}</strong>}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className={`itp-learn-btn ${turn.savedId ? 'is-saved' : ''}`}
+                                        onClick={() => saveTurn(turn)}
+                                        disabled={!!turn.savedId || savingId === turn.id}
+                                    >
+                                        <Star size={14} fill={turn.savedId ? 'currentColor' : 'none'} />
+                                        {t(turn.savedId ? 'interpreter.savedShort' : 'interpreter.save')}
+                                    </button>
+                                </div>
+                            )}
                         </div>
+                        {practiceId === turn.id && (() => {
+                            const info = getLangInfo(turn.toLang);
+                            return (
+                                <div className="itp-practice library-card-wrapper">
+                                    <button type="button" className="itp-practice-close" onClick={closePractice} aria-label={t('interpreter.closePractice')}>
+                                        <X size={16} /> {t('interpreter.closePractice')}
+                                    </button>
+                                    <TranslationCard
+                                        language={info?.name}
+                                        langCode={turn.toLang}
+                                        sourceLangCode={props.sourceLang}
+                                        text={turn.translated}
+                                        sourceTranslation={turn.original}
+                                        learningTip={NO_TIPS}
+                                        badgeColor={info?.color}
+                                        badgeTextColor={info?.textColor}
+                                        onSpeak={() => speak(turn.translated, turn.toLang)}
+                                        onSpeakText={(text, lc) => speak(text, lc)}
+                                        onSave={() => saveTurn(turn)}
+                                        isSaved={!!turn.savedId}
+                                        savedCardId={turn.savedId}
+                                        onPracticeResult={(lc, result) => onPracticeResult(turn.id, result)}
+                                        onTrialLimitReached={props.onTrialLimitReached}
+                                        onPronSuccess={props.onPronSuccess}
+                                        onBookmarkPrompt={props.onBookmarkPrompt}
+                                        onTargetAchieved={props.onTargetAchieved}
+                                        targetGoal={props.languageGoals?.[turn.toLang] || 60}
+                                    />
+                                </div>
+                            );
+                        })()}
                     </div>
                 ))}
                 <div ref={listEndRef} />
@@ -491,7 +596,7 @@ export default function InterpreterPanel(props) {
                 <button
                     type="button"
                     className="itp-clear"
-                    onClick={() => { releaseMic(); setTurns([]); draftRef.current = null; setDraft(null); setNotice(''); }}
+                    onClick={() => { closePractice(); releaseMic(); setTurns([]); draftRef.current = null; setDraft(null); setNotice(''); }}
                 >
                     <Trash2 size={14} /> {t('interpreter.clear')}
                 </button>

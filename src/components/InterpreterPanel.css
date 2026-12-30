@@ -351,3 +351,75 @@
   opacity: 0.4;
   cursor: not-allowed;
 }
+
+/* 학습 연결: 말풍선 아래 단추와 따라 말하기 카드 */
+.itp-turn {
+  flex-direction: column;
+}
+
+.itp-turn.itp-me {
+  align-items: flex-end;
+}
+
+.itp-turn.itp-partner {
+  align-items: flex-start;
+}
+
+.itp-learn {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.itp-learn-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid #a7f3d0;
+  background: #ffffff;
+  color: #047857;
+  border-radius: 999px;
+  padding: 5px 10px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.itp-learn-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.itp-learn-btn.is-saved {
+  color: #b45309;
+  border-color: #fde68a;
+  opacity: 1;
+}
+
+.itp-score {
+  margin-left: 2px;
+  color: #111827;
+}
+
+.itp-practice {
+  width: 100%;
+  margin-top: 8px;
+}
+
+.itp-practice-close {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 0 4px auto;
+  border: none;
+  background: transparent;
+  color: #64748b;
+  font-size: 0.78rem;
+  font-weight: 700;
+  font-family: inherit;
+  padding: 4px 6px;
+  cursor: pointer;
+  float: right;
+}

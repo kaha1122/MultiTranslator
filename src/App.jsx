@@ -2424,7 +2424,7 @@ function App() {
   // 보관함에 카드 저장 → hooks/useCardSaving.js
   const {
     handleStarSave, saveVideoCard, saveSceneCard, savePassageCard, saveConversationMessage,
-    saveConversationSummaryPhrases, saveVocabCard,
+    saveConversationSummaryPhrases, saveVocabCard, saveInterpreterCard, updateCardScore,
   } = useCardSaving({
     user, incrementSavedCard, byokGeminiKey, ensureAnonymousUser, incrementDailySave, canSpendPoints,
     setSavedCardIds, setViewMode, setFocusCardId, setLibraryBackTo, inputText, sourceLang,
@@ -3529,6 +3529,13 @@ function App() {
                 addAdPoints={addAdPoints}
                 onSpeak={handleSpeakSmart}
                 onStopSpeak={stopSpeaking}
+                saveCard={saveInterpreterCard}
+                updateCardScore={updateCardScore}
+                onTrialLimitReached={() => { if (isProPronLimitReached) requestProLimitModal(); else requestLimitModal('pron'); }}
+                onPronSuccess={onPronSuccess}
+                onBookmarkPrompt={handleBookmarkPrompt}
+                onTargetAchieved={handleTargetAchieved}
+                languageGoals={languageGoals}
               />
             </div>
           )}

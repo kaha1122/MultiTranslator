@@ -1497,6 +1497,13 @@
     "replay": "Erneut anhören",
     "typeInstead": "Text eingeben",
     "listening": "Hört zu…",
-    "speakNow": "Bitte sprechen…"
+    "speakNow": "Bitte sprechen…",
+    "practice": "Nachsprechen üben",
+    "save": "In Bibliothek speichern",
+    "savedShort": "Gespeichert",
+    "saved": "In deiner Bibliothek gespeichert.",
+    "alreadySaved": "Dieser Satz ist bereits in deiner Bibliothek.",
+    "saveFailed": "Speichern fehlgeschlagen. Bitte erneut tippen.",
+    "closePractice": "Schließen"
   }
 }

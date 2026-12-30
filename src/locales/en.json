@@ -1497,6 +1497,13 @@
     "replay": "Play again",
     "typeInstead": "Type instead",
     "listening": "Listening…",
-    "speakNow": "Speak now…"
+    "speakNow": "Speak now…",
+    "practice": "Practice saying it",
+    "save": "Save to Library",
+    "savedShort": "Saved",
+    "saved": "Saved to your Library.",
+    "alreadySaved": "This sentence is already in your Library.",
+    "saveFailed": "Could not save. Please tap again.",
+    "closePractice": "Close"
   }
 }

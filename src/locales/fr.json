@@ -1497,6 +1497,13 @@
     "replay": "Réécouter",
     "typeInstead": "Saisir au clavier",
     "listening": "À l’écoute…",
-    "speakNow": "Parlez…"
+    "speakNow": "Parlez…",
+    "practice": "S’entraîner à le dire",
+    "save": "Enregistrer dans la Bibliothèque",
+    "savedShort": "Enregistré",
+    "saved": "Enregistré dans votre Bibliothèque.",
+    "alreadySaved": "Cette phrase est déjà dans votre Bibliothèque.",
+    "saveFailed": "Échec de l’enregistrement. Touchez à nouveau.",
+    "closePractice": "Fermer"
   }
 }

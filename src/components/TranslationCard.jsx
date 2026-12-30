@@ -114,15 +114,20 @@ const TranslationCard = ({
     const noteInputRef = useRef(null);
 
     // Firestore 반영 후 pending 제거
+    //   걸러 낸 것이 없으면 같은 배열을 그대로 돌려준다. 새 배열을 돌려주면 값이 같아도 다시 그리고,
+    //   memos·userNotes 를 안 넘기는 화면(기본값 [] 가 그릴 때마다 새로 생김)에서는 그게 이 effect 를 또 돌려
+    //   카드가 떠 있는 동안 끝없이 다시 그려졌다(2026-03-06 이후, 번역 탭·보관함 — 2026-12-30 발견).
     useEffect(() => {
-        setPendingMemos(prev =>
-            prev.filter(pm => !(memos || []).some(m => m.createdAt === pm.createdAt))
-        );
+        setPendingMemos(prev => {
+            const next = prev.filter(pm => !(memos || []).some(m => m.createdAt === pm.createdAt));
+            return next.length === prev.length ? prev : next;
+        });
     }, [memos]);
     useEffect(() => {
-        setPendingNotes(prev =>
-            prev.filter(pn => !(userNotes || []).some(n => n.createdAt === pn.createdAt))
-        );
+        setPendingNotes(prev => {
+            const next = prev.filter(pn => !(userNotes || []).some(n => n.createdAt === pn.createdAt));
+            return next.length === prev.length ? prev : next;
+        });
     }, [userNotes]);
 
     // 카드에 실제 표시할 목록 (prop + pending)

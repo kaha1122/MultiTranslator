@@ -1497,6 +1497,13 @@
     "replay": "再听一遍",
     "typeInstead": "文字输入",
     "listening": "正在听…",
-    "speakNow": "请说话…"
+    "speakNow": "请说话…",
+    "practice": "跟读练习",
+    "save": "保存到资料库",
+    "savedShort": "已保存",
+    "saved": "已保存到资料库。",
+    "alreadySaved": "这句话已在资料库中。",
+    "saveFailed": "保存失败，请再点一次。",
+    "closePractice": "关闭"
   }
 }

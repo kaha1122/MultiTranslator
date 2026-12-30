@@ -1497,6 +1497,13 @@
     "replay": "다시 듣기",
     "typeInstead": "직접 입력",
     "listening": "듣는 중…",
-    "speakNow": "말씀하세요…"
+    "speakNow": "말씀하세요…",
+    "practice": "따라 말하기",
+    "save": "보관함에 저장",
+    "savedShort": "저장됨",
+    "saved": "보관함에 저장했습니다.",
+    "alreadySaved": "이미 보관함에 있는 문장입니다.",
+    "saveFailed": "저장하지 못했습니다. 다시 눌러 주세요.",
+    "closePractice": "닫기"
   }
 }

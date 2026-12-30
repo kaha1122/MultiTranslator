@@ -1497,6 +1497,13 @@
     "replay": "Ouvir de novo",
     "typeInstead": "Digitar",
     "listening": "Ouvindo…",
-    "speakNow": "Fale agora…"
+    "speakNow": "Fale agora…",
+    "practice": "Praticar a fala",
+    "save": "Salvar na Biblioteca",
+    "savedShort": "Salvo",
+    "saved": "Salvo na sua Biblioteca.",
+    "alreadySaved": "Esta frase já está na sua Biblioteca.",
+    "saveFailed": "Não foi possível salvar. Toque de novo.",
+    "closePractice": "Fechar"
   }
 }
