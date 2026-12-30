@@ -1474,5 +1474,27 @@
     "loadError": "Could not load payment info. Please try again later.",
     "testBadge": "Test payment",
     "bizTitle": "Seller information"
+  },
+  "interpreter": {
+    "modeTranslate": "Translate",
+    "modeInterpret": "Interpret",
+    "myLang": "My language",
+    "partnerLang": "Their language",
+    "emptyHint": "Tap a mic and speak, then tap again to finish. Check the text and tap Translate to hear it in the other language.",
+    "tapToSpeak": "Tap to speak",
+    "tapToStop": "Tap to finish",
+    "recognizing": "Transcribing…",
+    "translating": "Translating…",
+    "translateBtn": "Translate",
+    "cancel": "Cancel",
+    "draftPlaceholder": "You can type or edit here",
+    "sttFailed": "Could not hear that. Please try again.",
+    "translateFailed": "Translation failed. Please tap again.",
+    "micDenied": "Microphone permission is required.",
+    "openSettings": "Open settings",
+    "sameLang": "Please choose two different languages.",
+    "clear": "Clear conversation",
+    "replay": "Play again",
+    "typeInstead": "Type instead"
   }
 }

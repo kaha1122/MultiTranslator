@@ -407,7 +407,20 @@ export function useSpeech({
     }
   };
 
+  // 읽어 주는 소리를 지금 멈춘다(받아 오는 중인 요청 포함). 통역 화면이 떠날 때 쓴다 —
+  //   아이폰에서 재생 중에 오디오 세션을 닫으면 끊김·오류가 날 수 있어, 세션을 닫기 전에 먼저 부른다.
+  const stopSpeaking = () => {
+    ttsGenRef.current++; // 받아 오는 중이던 요청이 도착해도 재생하지 않게
+    if (ttsAbortRef.current) { try { ttsAbortRef.current.abort(); } catch { /* noop */ } ttsAbortRef.current = null; }
+    if (ttsAudioRef.current) {
+      try { ttsAudioRef.current.pause(); ttsAudioRef.current.currentTime = 0; } catch { /* noop */ }
+      ttsAudioRef.current = null;
+    }
+    try { window.speechSynthesis?.cancel?.(); } catch { /* noop */ }
+    try { if (Capacitor.getPlatform() === 'android') TextToSpeech.stop().catch(() => {}); } catch { /* noop */ }
+  };
+
   return {
-    ttsChargedRef, beaconTtsRoute, handleSpeakSmart, handleSpeak,
+    ttsChargedRef, beaconTtsRoute, handleSpeakSmart, handleSpeak, stopSpeaking,
   };
 }

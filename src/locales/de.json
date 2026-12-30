@@ -1474,5 +1474,27 @@
     "loadError": "Zahlungsinformationen konnten nicht geladen werden. Bitte später erneut versuchen.",
     "testBadge": "Testzahlung",
     "bizTitle": "Verkäuferinformationen"
+  },
+  "interpreter": {
+    "modeTranslate": "Übersetzen",
+    "modeInterpret": "Dolmetschen",
+    "myLang": "Meine Sprache",
+    "partnerLang": "Sprache des Gegenübers",
+    "emptyHint": "Tippe auf ein Mikrofon und sprich, tippe dann erneut zum Beenden. Prüfe den Text und tippe auf Übersetzen, um ihn in der anderen Sprache zu hören.",
+    "tapToSpeak": "Zum Sprechen tippen",
+    "tapToStop": "Zum Beenden tippen",
+    "recognizing": "Wird transkribiert…",
+    "translating": "Wird übersetzt…",
+    "translateBtn": "Übersetzen",
+    "cancel": "Abbrechen",
+    "draftPlaceholder": "Hier kannst du tippen oder korrigieren",
+    "sttFailed": "Das war nicht zu verstehen. Bitte noch einmal sprechen.",
+    "translateFailed": "Übersetzung fehlgeschlagen. Bitte erneut tippen.",
+    "micDenied": "Mikrofonzugriff ist erforderlich.",
+    "openSettings": "Einstellungen öffnen",
+    "sameLang": "Bitte wähle zwei verschiedene Sprachen.",
+    "clear": "Gespräch löschen",
+    "replay": "Erneut anhören",
+    "typeInstead": "Text eingeben"
   }
 }

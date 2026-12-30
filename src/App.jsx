@@ -113,6 +113,7 @@ import { TAB_ORDER, TAB_STYLE, stripNavPrefix } from './config/navTabs';
 import { useAppVersion } from './hooks/useAppVersion';
 import { useAccountActions } from './hooks/useAccountActions';
 import { useTranslateFlow } from './hooks/useTranslateFlow';
+import InterpreterPanel from './components/InterpreterPanel';
 import { useCardSaving } from './hooks/useCardSaving';
 import { useSpeech } from './hooks/useSpeech';
 
@@ -1305,6 +1306,10 @@ function App() {
   //   (Library는 onSnapshot 재구독 의도로 별도 조건부 마운트 — 이 패턴과 무관.)
   //   render마다 idempotent하게 현재 탭 등록 (Set.add는 부수효과 없음, lazy-init 패턴).
   const visitedTabsRef = useRef(new Set(['home']));
+  // 번역 탭 안의 모드: 'text'(글 번역) | 'interpret'(통역 — 시범판). 통역 화면은 처음 들어갈 때 만든다.
+  const [translateMode, setTranslateMode] = useState('text');
+  const interpreterVisitedRef = useRef(false);
+  if (translateMode === 'interpret') interpreterVisitedRef.current = true;
   visitedTabsRef.current.add(viewMode);
 
   // 새로고침 시 /privacy, /terms, /contact URL로 직접 진입한 로그인 사용자만 홈으로 리다이렉트
@@ -2429,7 +2434,7 @@ function App() {
 
   // 소리 내어 읽어 주기(TTS) → hooks/useSpeech.js
   const {
-    ttsChargedRef, beaconTtsRoute, handleSpeakSmart, handleSpeak,
+    ttsChargedRef, beaconTtsRoute, handleSpeakSmart, handleSpeak, stopSpeaking,
   } = useSpeech({
     byokAzureKey, byokAzureRegion, tryConsumeTtsPoint, bumpTtsPoint,
   });
@@ -3501,7 +3506,33 @@ function App() {
 
         {/* 번역 탭 */}
         <div style={{ display: viewMode === 'translation' ? 'block' : 'none', width: '100%' }}>
-          <>
+          <div className="tr-mode-switch" role="tablist">
+            <button type="button" role="tab" aria-selected={translateMode === 'text'}
+              className={translateMode === 'text' ? 'active' : ''} onClick={() => setTranslateMode('text')}>
+              {t('interpreter.modeTranslate')}
+            </button>
+            <button type="button" role="tab" aria-selected={translateMode === 'interpret'}
+              className={translateMode === 'interpret' ? 'active' : ''} onClick={() => setTranslateMode('interpret')}>
+              {t('interpreter.modeInterpret')}
+            </button>
+          </div>
+          {interpreterVisitedRef.current && (
+            <div style={{ display: translateMode === 'interpret' ? 'block' : 'none' }}>
+              <InterpreterPanel
+                active={viewMode === 'translation' && translateMode === 'interpret'}
+                t={t}
+                sourceLang={sourceLang}
+                defaultPartnerLang={targetLangs.find(c => c !== sourceLang) || 'en'}
+                byokGeminiKey={byokGeminiKey}
+                ensureAnonymousUser={ensureAnonymousUser}
+                canSpendPoints={canSpendPoints}
+                addAdPoints={addAdPoints}
+                onSpeak={handleSpeakSmart}
+                onStopSpeak={stopSpeaking}
+              />
+            </div>
+          )}
+          <div style={{ display: translateMode === 'text' ? 'block' : 'none' }}>
             <div className="primary-sentence-container">
               <div className="text-input-wrapper">
                 <textarea
@@ -3661,7 +3692,7 @@ function App() {
             </div>
             {/* 광고: 번역 결과 카드 아래 — slot은 AdSense 심사 통과 후 채우세요 */}
             <AdBanner slot="TODO" style={{ margin: '12px 0 4px' }} />
-          </>
+          </div>
         </div>
 
         {/* Vocab 탭 — AI 단어 학습 */}

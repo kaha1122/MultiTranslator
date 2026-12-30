@@ -1474,5 +1474,27 @@
     "loadError": "No se pudo cargar la información de pago. Inténtalo más tarde.",
     "testBadge": "Pago de prueba",
     "bizTitle": "Información del vendedor"
+  },
+  "interpreter": {
+    "modeTranslate": "Traducir",
+    "modeInterpret": "Interpretar",
+    "myLang": "Mi idioma",
+    "partnerLang": "Idioma de la otra persona",
+    "emptyHint": "Toca un micrófono y habla; toca otra vez para terminar. Revisa el texto y toca Traducir para escucharlo en el otro idioma.",
+    "tapToSpeak": "Toca para hablar",
+    "tapToStop": "Toca para terminar",
+    "recognizing": "Transcribiendo…",
+    "translating": "Traduciendo…",
+    "translateBtn": "Traducir",
+    "cancel": "Cancelar",
+    "draftPlaceholder": "Puedes escribir o corregir aquí",
+    "sttFailed": "No se ha oído bien. Inténtalo de nuevo.",
+    "translateFailed": "No se pudo traducir. Toca otra vez.",
+    "micDenied": "Se necesita permiso para el micrófono.",
+    "openSettings": "Abrir ajustes",
+    "sameLang": "Elige dos idiomas distintos.",
+    "clear": "Borrar conversación",
+    "replay": "Escuchar de nuevo",
+    "typeInstead": "Escribir"
   }
 }

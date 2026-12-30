@@ -1474,5 +1474,27 @@
     "loadError": "Không tải được thông tin thanh toán. Vui lòng thử lại sau.",
     "testBadge": "Thanh toán thử",
     "bizTitle": "Thông tin người bán"
+  },
+  "interpreter": {
+    "modeTranslate": "Dịch",
+    "modeInterpret": "Phiên dịch",
+    "myLang": "Ngôn ngữ của tôi",
+    "partnerLang": "Ngôn ngữ của người kia",
+    "emptyHint": "Chạm vào micro rồi nói, chạm lần nữa để kết thúc. Kiểm tra câu chữ rồi chạm Dịch để nghe bằng ngôn ngữ của người kia.",
+    "tapToSpeak": "Chạm để nói",
+    "tapToStop": "Chạm để kết thúc",
+    "recognizing": "Đang chép lời…",
+    "translating": "Đang dịch…",
+    "translateBtn": "Dịch",
+    "cancel": "Hủy",
+    "draftPlaceholder": "Bạn có thể nhập hoặc sửa tại đây",
+    "sttFailed": "Không nghe rõ. Vui lòng nói lại.",
+    "translateFailed": "Dịch không thành công. Vui lòng chạm lại.",
+    "micDenied": "Cần quyền dùng micro.",
+    "openSettings": "Mở cài đặt",
+    "sameLang": "Vui lòng chọn hai ngôn ngữ khác nhau.",
+    "clear": "Xóa hội thoại",
+    "replay": "Nghe lại",
+    "typeInstead": "Nhập chữ"
   }
 }
