@@ -1480,7 +1480,7 @@
     "modeInterpret": "Interpret",
     "myLang": "My language",
     "partnerLang": "Their language",
-    "emptyHint": "Tap a mic and speak, then tap again to finish. Check the text and tap Translate to hear it in the other language.",
+    "emptyHint": "Tap a mic and speak — your words appear as you talk. Tap Translate to hear them in the other language.",
     "tapToSpeak": "Tap to speak",
     "tapToStop": "Tap to finish",
     "recognizing": "Transcribing…",
@@ -1495,6 +1495,8 @@
     "sameLang": "Please choose two different languages.",
     "clear": "Clear conversation",
     "replay": "Play again",
-    "typeInstead": "Type instead"
+    "typeInstead": "Type instead",
+    "listening": "Listening…",
+    "speakNow": "Speak now…"
   }
 }

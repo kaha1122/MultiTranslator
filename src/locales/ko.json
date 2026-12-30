@@ -1480,7 +1480,7 @@
     "modeInterpret": "통역",
     "myLang": "내 언어",
     "partnerLang": "상대 언어",
-    "emptyHint": "마이크를 누르고 말한 뒤 다시 눌러 끝내세요. 글자를 확인하고 번역을 누르면 상대 언어로 읽어 줍니다.",
+    "emptyHint": "마이크를 누르고 말하면 글자가 바로 보입니다. 번역을 누르면 상대 언어로 옮겨 읽어 줍니다.",
     "tapToSpeak": "눌러서 말하기",
     "tapToStop": "눌러서 끝내기",
     "recognizing": "받아 적는 중…",
@@ -1495,6 +1495,8 @@
     "sameLang": "두 언어를 서로 다르게 골라 주세요.",
     "clear": "대화 지우기",
     "replay": "다시 듣기",
-    "typeInstead": "직접 입력"
+    "typeInstead": "직접 입력",
+    "listening": "듣는 중…",
+    "speakNow": "말씀하세요…"
   }
 }

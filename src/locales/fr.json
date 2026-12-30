@@ -1480,7 +1480,7 @@
     "modeInterpret": "Interpréter",
     "myLang": "Ma langue",
     "partnerLang": "Langue de l’autre",
-    "emptyHint": "Touchez un micro et parlez, puis touchez à nouveau pour terminer. Vérifiez le texte et touchez Traduire pour l’entendre dans l’autre langue.",
+    "emptyHint": "Touchez un micro et parlez : le texte s’affiche aussitôt. Touchez Traduire pour l’entendre dans l’autre langue.",
     "tapToSpeak": "Toucher pour parler",
     "tapToStop": "Toucher pour terminer",
     "recognizing": "Transcription…",
@@ -1495,6 +1495,8 @@
     "sameLang": "Veuillez choisir deux langues différentes.",
     "clear": "Effacer la conversation",
     "replay": "Réécouter",
-    "typeInstead": "Saisir au clavier"
+    "typeInstead": "Saisir au clavier",
+    "listening": "À l’écoute…",
+    "speakNow": "Parlez…"
   }
 }

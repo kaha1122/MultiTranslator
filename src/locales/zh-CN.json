@@ -1480,7 +1480,7 @@
     "modeInterpret": "口译",
     "myLang": "我的语言",
     "partnerLang": "对方的语言",
-    "emptyHint": "点击麦克风说话，再点一次结束。确认文字后点击“翻译”，即可用对方的语言朗读。",
+    "emptyHint": "点击麦克风说话，文字会立即显示。点击“翻译”即可用对方的语言朗读。",
     "tapToSpeak": "点击说话",
     "tapToStop": "点击结束",
     "recognizing": "正在转写…",
@@ -1495,6 +1495,8 @@
     "sameLang": "请选择两种不同的语言。",
     "clear": "清空对话",
     "replay": "再听一遍",
-    "typeInstead": "文字输入"
+    "typeInstead": "文字输入",
+    "listening": "正在听…",
+    "speakNow": "请说话…"
   }
 }

@@ -325,3 +325,29 @@
 .itp-clear {
   align-self: center;
 }
+
+.itp-draft-label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.itp-draft-status {
+  font-weight: 700;
+  color: #dc2626;
+}
+
+.itp-draft textarea[readonly] {
+  background: #f1f5f9;
+}
+
+.translate-btn.itp-translate {
+  padding: 12px 28px;
+  font-size: 1rem;
+}
+
+.itp-replay:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}

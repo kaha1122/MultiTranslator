@@ -1480,7 +1480,7 @@
     "modeInterpret": "Dolmetschen",
     "myLang": "Meine Sprache",
     "partnerLang": "Sprache des Gegenübers",
-    "emptyHint": "Tippe auf ein Mikrofon und sprich, tippe dann erneut zum Beenden. Prüfe den Text und tippe auf Übersetzen, um ihn in der anderen Sprache zu hören.",
+    "emptyHint": "Tippe auf ein Mikrofon und sprich – der Text erscheint sofort. Tippe auf Übersetzen, um ihn in der anderen Sprache zu hören.",
     "tapToSpeak": "Zum Sprechen tippen",
     "tapToStop": "Zum Beenden tippen",
     "recognizing": "Wird transkribiert…",
@@ -1495,6 +1495,8 @@
     "sameLang": "Bitte wähle zwei verschiedene Sprachen.",
     "clear": "Gespräch löschen",
     "replay": "Erneut anhören",
-    "typeInstead": "Text eingeben"
+    "typeInstead": "Text eingeben",
+    "listening": "Hört zu…",
+    "speakNow": "Bitte sprechen…"
   }
 }

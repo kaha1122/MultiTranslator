@@ -1480,7 +1480,7 @@
     "modeInterpret": "Phiên dịch",
     "myLang": "Ngôn ngữ của tôi",
     "partnerLang": "Ngôn ngữ của người kia",
-    "emptyHint": "Chạm vào micro rồi nói, chạm lần nữa để kết thúc. Kiểm tra câu chữ rồi chạm Dịch để nghe bằng ngôn ngữ của người kia.",
+    "emptyHint": "Chạm vào micro rồi nói, chữ sẽ hiện ngay. Chạm Dịch để nghe bằng ngôn ngữ của người kia.",
     "tapToSpeak": "Chạm để nói",
     "tapToStop": "Chạm để kết thúc",
     "recognizing": "Đang chép lời…",
@@ -1495,6 +1495,8 @@
     "sameLang": "Vui lòng chọn hai ngôn ngữ khác nhau.",
     "clear": "Xóa hội thoại",
     "replay": "Nghe lại",
-    "typeInstead": "Nhập chữ"
+    "typeInstead": "Nhập chữ",
+    "listening": "Đang nghe…",
+    "speakNow": "Mời bạn nói…"
   }
 }

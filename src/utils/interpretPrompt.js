@@ -44,12 +44,25 @@ Return valid JSON only, no markdown:
 }
 
 // 서버가 준 글(JSON 문자열)에서 번역문만 꺼낸다. 못 읽으면 ''.
+//   gemini-2.5-flash-lite 는 올바른 JSON 뒤에 찌꺼기를 붙여 보내는 일이 잦다(실측 2026-12-30:
+//   `{"translation": "무슨 일 있어요?"}\n?"}` — 같은 문장으로 8번 중 7번). 통째로 못 읽으면
+//   첫 "translation" 값의 문자열만 떼어 읽는다.
+const pick = (o) => {
+    const v = Array.isArray(o) ? o[0]?.translation : o?.translation;
+    return typeof v === 'string' ? v.trim() : '';
+};
 export function parseInterpretReply(raw) {
     const s = String(raw || '').replace(/```json/gi, '').replace(/```/g, '').trim();
     if (!s) return '';
     try {
-        const o = JSON.parse(s);
-        return typeof o?.translation === 'string' ? o.translation.trim() : '';
+        const whole = pick(JSON.parse(s));
+        if (whole) return whole;
+    } catch { /* 아래에서 다시 읽는다 */ }
+    const m = s.match(/"translation"\s*:\s*("(?:[^"\\]|\\.)*")/);
+    if (!m) return '';
+    try {
+        const v = JSON.parse(m[1]);
+        return typeof v === 'string' ? v.trim() : '';
     } catch {
         return '';
     }
