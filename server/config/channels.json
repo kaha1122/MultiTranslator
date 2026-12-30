@@ -1,7 +1,7 @@
 {
   "_doc": "공식 유튜브 채널 SSOT — 클립 게이트(highlightGate) · 스레드 대상 판정(thread-eligibility) · 티저 워치(teaser-watch) · 반응 조사(reaction-research)가 전부 이 파일 하나를 읽는다. 추가는 oEmbed author_name 실측값 그대로(KCulture `node scripts/lib/channels.mjs --resolve <@handle|UC…>` 가 레코드를 찍어 준다). name=게이트 키(정규화 완전 일치), aliases=종전 표기 호환, episodic=회차별 영상 게시 여부(hls 안전성), titleId=작품 전용 채널, watch=티저 워치 순회(depth 생략=기본).",
   "version": 1,
-  "updatedAt": "2026-12-13",
+  "updatedAt": "2026-12-31",
   "channels": [
     {
       "name": "SBS 스브스 Drama",
@@ -660,6 +660,28 @@
       "added": "legacy"
     },
     {
+      "name": "WESTWORLD STUDIO",
+      "kind": "production",
+      "platform": null,
+      "market": "KR",
+      "langs": [
+        "ko"
+      ],
+      "episodic": false,
+      "aliases": [
+        "WESTWORLD STORY",
+        "웨스트월드스토리"
+      ],
+      "channelId": "UC52O7imQBJp-T27bIpThChQ",
+      "handle": "@westworldstudio8474",
+      "verified": "2026-12-31",
+      "evidence": [
+        "aHeySL_9SYk"
+      ],
+      "note": "2026-12-31 실측 — 웨스트월드(VFX·제작) 공식 채널. 자회사 웨스트월드스토리가 「터치 미 낫」(344271, 채널A·Viki 1/7) 제작사(텐아시아 2026122855934 사진제공=웨스트월드스토리) · 「페이스미」 예고·메이킹 · 「재혼 황후」 VFX 쇼릴 게시. 회차별 게시 여부 미확인(episodic false)",
+      "added": "2026-12-31"
+    },
+    {
       "name": "Warner Bros. Korea",
       "kind": "distributor",
       "platform": null,
@@ -1112,5 +1134,6 @@
       "reason": "JTBC 공식 「드라마봐야지」 — 설명문이 「아파트 - 1,2,3,4회」처럼 여러 회차 묶음이라 단일 회차 귀속 불가(epMatch가 4회 단독으로 오인). 2026-08-28",
       "date": "2026-08-28"
     }
-  ]
+  ],
+  "count": 60
 }
